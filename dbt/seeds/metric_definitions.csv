@@ -1,0 +1,9 @@
+metric,definition,formula,grain
+labour_margin_pct,Share of contract revenue left after all labour costs,(revenue_gbp - total_labour_gbp) / revenue_gbp,contract and month
+total_labour_gbp,Direct labour cost plus agency cost,direct_labour_gbp + agency_labour_gbp,contract and month
+direct_labour_gbp,Hours clocked by our own staff times their hourly rate (8 hours assumed where a clock-out is missing),sum(hours_paid * hourly_rate),contract and month
+agency_labour_gbp,Agency invoices for the contract's sites by week commencing,sum(agency invoice amount),contract and month
+budget_variance_gbp,Labour budget minus total labour cost. Negative means over budget,labour_budget_gbp - total_labour_gbp,contract and month
+agency_shift_pct,Share of scheduled shifts covered by agency staff,shifts_agency / shifts_scheduled,site and month
+fill_rate_pct,Share of scheduled shifts that were covered by anyone,(shifts_direct + shifts_agency) / shifts_scheduled,site and month
+absence_rate_pct,Absence days as a share of expected working days (5 of 7 days per person),absence_days / (headcount * days_in_month * 5 / 7),site and month

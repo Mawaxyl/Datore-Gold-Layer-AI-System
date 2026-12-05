@@ -1,0 +1,31 @@
+name: datore_gold
+version: "0.1.0"
+config-version: 2
+profile: datore_gold
+
+model-paths: ["models"]
+seed-paths: ["seeds"]
+test-paths: ["tests"]
+macro-paths: ["macros"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+vars:
+  client_id: "northgate"          # one client per run for now; becomes a loop when we go multi-client
+  raw_path: "../data/raw"         # where that client's raw exports land
+
+models:
+  datore_gold:
+    bronze:
+      +schema: bronze
+      +materialized: table
+    silver:
+      +schema: silver
+      +materialized: table
+    gold:
+      +schema: gold
+      +materialized: table
+
+seeds:
+  datore_gold:
+    +schema: gold

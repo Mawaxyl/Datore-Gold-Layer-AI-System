@@ -1,0 +1,9 @@
+# Local warehouse: one DuckDB file. Swap this target for dbt-fabric (or another engine) later;
+# the models stay the same apart from a few date functions.
+datore_gold:
+  target: local
+  outputs:
+    local:
+      type: duckdb
+      path: "../data/warehouse.duckdb"
+      threads: 4

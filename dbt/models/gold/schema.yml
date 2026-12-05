@@ -1,0 +1,20 @@
+version: 2
+models:
+  - name: gold_contract_month
+    description: "Standard Datore model: revenue, labour cost and margin per contract per month."
+    tests:
+      - dbt_utils_free_unique_combo:
+          arguments:
+            columns: [client_id, contract_id, month]
+    columns:
+      - name: labour_margin_pct
+        description: "See metric_definitions.labour_margin_pct"
+        tests: [not_null]
+  - name: gold_site_month_workforce
+    description: "Standard Datore model: shift cover, agency use and absence per site per month."
+    tests:
+      - dbt_utils_free_unique_combo:
+          arguments:
+            columns: [client_id, site_code, month]
+  - name: gold_data_health
+    description: "What silver found and fixed, as a health score per check."
