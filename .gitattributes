@@ -1,0 +1,5 @@
+# Keep line endings consistent between Windows and the Linux machines that run the tests
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.duckdb binary
+*.woff2 binary

@@ -1,0 +1,37 @@
+name: Data pipeline tests
+
+# Runs the whole bronze -> silver -> gold build and its data tests
+# on every push and pull request. A green tick on GitHub means it passed.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dbt-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Generate synthetic client data
+        run: python data_gen/generate.py
+
+      - name: Build bronze, silver and gold, and run the data tests
+        working-directory: dbt
+        run: dbt build --profiles-dir .
+
+      - name: Show the gold contract figures
+        run: |
+          python -c "import duckdb; c=duckdb.connect('data/warehouse.duckdb', read_only=True); print(c.sql('select contract_id, month, revenue_gbp, total_labour_gbp, agency_labour_gbp, labour_margin_pct from gold.gold_contract_month order by 1, 2'))"
