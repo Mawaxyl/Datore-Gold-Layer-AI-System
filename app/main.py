@@ -152,7 +152,7 @@ def admin_sample(request: Request, client_id: str = Form(...)):
     result = pipeline.load_sample_data(client_id)
     request.session["viewing"] = client_id
     request.session["flash"] = {"tone": "success" if result["ok"] else "error",
-                                "text": ("Sample data loaded and checked: " + result["summary"]) if result["ok"]
+                                "text": ("Sample data loaded: " + result["summary"] + ".") if result["ok"]
                                 else "Sample data failed its checks: " + "; ".join(result["errors"])}
     return RedirectResponse("/admin", status_code=303)
 

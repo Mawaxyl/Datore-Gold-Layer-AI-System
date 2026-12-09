@@ -9,6 +9,7 @@ import csv
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -145,11 +146,13 @@ def build(client_id: str) -> dict:
         env = {**os.environ, "DATORE_WAREHOUSE": str(tmp), "DBT_LOG_PATH": str(cdir / "dbt-logs"),
                "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"}
         dbt_vars = json.dumps({"client_id": client_id, "raw_path": str(raw_dir(client_id))})
-        cmd = [_dbt_executable(), "build", "--profiles-dir", str(_profiles_dir()), "--vars", dbt_vars,
+        cmd = [_dbt_executable(), "--no-use-colors", "build", "--profiles-dir", str(_profiles_dir()), "--vars", dbt_vars,
                "--target-path", str(cdir / "dbt-target")]
         proc = subprocess.run(cmd, cwd=config.DBT_DIR, env=env, capture_output=True, text=True, timeout=600)
         ok = proc.returncode == 0
-        summary = next((l.strip() for l in reversed(proc.stdout.splitlines()) if "PASS=" in l), "")
+        tests = re.search(r"PASS=(\d+).*?ERROR=(\d+).*?TOTAL=(\d+)", proc.stdout)
+        summary = (f"all {tests.group(3)} data checks passed" if ok and tests
+                   else f"{tests.group(2)} of {tests.group(3)} checks failed" if tests else "")
         if ok:
             os.replace(tmp, warehouse_path(client_id))
         else:
@@ -159,7 +162,8 @@ def build(client_id: str) -> dict:
             if e.get("status") == "Received":
                 e["status"] = "In your overview" if ok else "Failed checks"
         _write_log(client_id, log)
-        errors = [l.strip() for l in proc.stdout.splitlines() if "ERROR" in l or "FAIL " in l][:8]
+        errors = [re.sub(r"^\S*\d\d:\d\d:\d\d\s+", "", l.strip()) for l in proc.stdout.splitlines()
+                  if "ERROR" in l or "FAIL " in l][:8]
         return {"ok": ok, "summary": summary, "errors": errors}
 
 
