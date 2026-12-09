@@ -1,0 +1,202 @@
+"""Small charts for "Ask your data", drawn as inline SVG on the server (no JavaScript library).
+
+A chart is always built from the columns of a query that actually ran, never from numbers the AI types in.
+Bars are horizontal (category names stay readable); lines are for change over time.
+At most two series: blue then orange, a pair checked for colour-blind separation.
+Each mark carries a <title>, which browsers show as a tooltip; the answer's table is the full table view.
+"""
+
+from datetime import date
+from html import escape
+
+from markupsafe import Markup
+
+SERIES = ["#265BAA", "#C2410C"]       # fixed order, never cycled
+INK, MUTED, GRID = "#12224B", "#526079", "#E4E8F0"
+FONT = "'Darker Grotesque', Inter, Arial, sans-serif"
+
+
+def unit_for(column: str) -> str:
+    c = column.lower()
+    if "gbp" in c or "cost" in c or "revenue" in c or "spend" in c:
+        return "£"
+    if "pct" in c or "rate" in c or "percent" in c:
+        return "%"
+    return ""
+
+
+def fmt(v: float, unit: str, compact=False, tick=False) -> str:
+    sign = "-" if v < 0 else ""
+    if unit == "£":
+        if compact:
+            return f"{sign}£{abs(v) / 1000:,.0f}K" if abs(v) >= 1000 else f"{sign}£{abs(v):,.0f}"
+        return f"{sign}£{abs(v):,.0f}"
+    if unit == "%":
+        return f"{v:.0f}%" if tick and float(v).is_integer() else f"{v:.1f}%"
+    return f"{v:,.0f}" if abs(v) >= 100 else f"{v:,.1f}"
+
+
+def label(v) -> str:
+    if isinstance(v, date):
+        return v.strftime("%b %Y")
+    s = str(v)
+    if len(s) == 10 and s[4] == "-" and s[7] == "-":          # an ISO date that came back as text
+        try:
+            return date.fromisoformat(s).strftime("%b %Y")
+        except ValueError:
+            pass
+    return s
+
+
+def build(columns, rows, chart_type, x_column, y_columns, title):
+    """Turns a query result into a chart spec. Raises ValueError with a message the AI can act on."""
+    if chart_type not in ("bar", "line"):
+        raise ValueError("type must be 'bar' or 'line'")
+    if x_column not in columns:
+        raise ValueError(f"x_column '{x_column}' is not in the last query's columns: {columns}")
+    y_columns = list(y_columns)[:2]
+    if not y_columns:
+        raise ValueError("give one or two y_columns")
+    for y in y_columns:
+        if y not in columns:
+            raise ValueError(f"y column '{y}' is not in the last query's columns: {columns}")
+    xi = columns.index(x_column)
+    rows = rows[:24]
+    series = []
+    for y in y_columns:
+        yi = columns.index(y)
+        try:
+            values = [float(r[yi]) if r[yi] is not None else 0.0 for r in rows]
+        except (TypeError, ValueError):
+            raise ValueError(f"column '{y}' is not numeric") from None
+        series.append({"name": y.replace("_", " "), "values": values})
+    if not rows:
+        raise ValueError("the last query returned no rows")
+    units = {unit_for(y) for y in y_columns}
+    if len(units) > 1:
+        raise ValueError("both y columns must share a unit (one axis only); draw two charts' worth as one")
+    return {"type": chart_type, "title": str(title)[:90], "x": [label(r[xi]) for r in rows],
+            "series": series, "unit": units.pop()}
+
+
+def _ticks(lo, hi, n=4):
+    span = hi - lo or abs(hi) or 1
+    raw = span / n
+    mag = 10 ** len(str(int(raw))) / 10 if raw >= 1 else 0.1
+    step = next(m * mag for m in (1, 2, 2.5, 5, 10) if m * mag >= raw)
+    start = (lo // step) * step
+    out, t = [], start
+    while t <= hi + step * 0.001:
+        out.append(round(t, 6))
+        t += step
+    if out[-1] < hi:
+        out.append(round(out[-1] + step, 6))
+    return out
+
+
+def _legend(series, x, y):
+    if len(series) < 2:
+        return ""
+    parts = []
+    for i, s in enumerate(series):
+        parts.append(f'<rect x="{x}" y="{y - 9}" width="10" height="10" rx="2" fill="{SERIES[i]}"/>'
+                     f'<text x="{x + 15}" y="{y}" fill="{INK}" font-size="14">{escape(s["name"])}</text>')
+        x += 30 + 8 * len(s["name"])
+    return "".join(parts)
+
+
+def render(chart) -> Markup:
+    if not chart:
+        return Markup("")
+    return Markup(_bar(chart) if chart["type"] == "bar" else _line(chart))
+
+
+def _frame(width, height, title, body):
+    return (f'<figure class="chart"><svg viewBox="0 0 {width} {height}" role="img" aria-label="{escape(title)}" '
+            f'style="width:100%;max-width:{width}px;height:auto;font-family:{FONT}">'
+            f'<text x="0" y="20" fill="{INK}" font-size="18" font-weight="700">{escape(title)}</text>'
+            f'{body}</svg></figure>')
+
+
+def _bar(c):
+    unit, series, cats = c["unit"], c["series"], c["x"]
+    n_s = len(series)
+    bar, gap_s, band_pad = 18, 2, 14
+    band = n_s * bar + (n_s - 1) * gap_s + band_pad
+    left = min(220, 12 + 8 * max(len(x) for x in cats))
+    width, right = 640, 70
+    top = 40 + (22 if n_s > 1 else 0)
+    height = top + band * len(cats) + 30
+    vals = [v for s in series for v in s["values"]]
+    lo, hi = min(0, min(vals)), max(0, max(vals))
+    ticks = _ticks(lo, hi)
+    lo, hi = min(lo, ticks[0]), max(hi, ticks[-1])
+    compact = max(abs(t) for t in ticks) >= 10000
+    scale = lambda v: left + (v - lo) / ((hi - lo) or 1) * (width - left - right)
+    out = [_legend(series, left, 48)]
+    for t in ticks:
+        x = scale(t)
+        out.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{top - 6}" y2="{height - 26}" stroke="{GRID}" stroke-width="1"/>'
+                   f'<text x="{x:.1f}" y="{height - 8}" fill="{MUTED}" font-size="13" text-anchor="middle">'
+                   f'{escape(fmt(t, unit, compact=compact, tick=True))}</text>')
+    zero = scale(0)
+    for i, cat in enumerate(cats):
+        y0 = top + i * band
+        out.append(f'<text x="{left - 8}" y="{y0 + (band - band_pad) / 2 + 5:.1f}" fill="{INK}" font-size="15" '
+                   f'text-anchor="end">{escape(cat[:28])}</text>')
+        for j, s in enumerate(series):
+            v = s["values"][i]
+            y = y0 + j * (bar + gap_s)
+            x1, x2 = sorted((zero, scale(v)))
+            w = max(x2 - x1, 1)
+            r = min(4, w / 2)
+            # rounded at the data end, square at the baseline
+            if v >= 0:
+                path = (f"M{x1:.1f},{y} H{x2 - r:.1f} Q{x2:.1f},{y} {x2:.1f},{y + r} V{y + bar - r} "
+                        f"Q{x2:.1f},{y + bar} {x2 - r:.1f},{y + bar} H{x1:.1f} Z")
+                tx, anchor = x2 + 6, "start"
+            else:
+                path = (f"M{x2:.1f},{y} H{x1 + r:.1f} Q{x1:.1f},{y} {x1:.1f},{y + r} V{y + bar - r} "
+                        f"Q{x1:.1f},{y + bar} {x1 + r:.1f},{y + bar} H{x2:.1f} Z")
+                tx, anchor = x1 - 6, "end"
+            out.append(f'<path d="{path}" fill="{SERIES[j]}"><title>{escape(cat)}, {escape(s["name"])}: '
+                       f'{escape(fmt(v, unit))}</title></path>'
+                       f'<text x="{tx:.1f}" y="{y + bar - 4}" fill="{INK}" font-size="14" text-anchor="{anchor}">'
+                       f'{escape(fmt(v, unit))}</text>')
+    out.append(f'<line x1="{zero:.1f}" x2="{zero:.1f}" y1="{top - 6}" y2="{height - 26}" stroke="{MUTED}" stroke-width="1"/>')
+    return _frame(width, height, c["title"], "".join(out))
+
+
+def _line(c):
+    unit, series, cats = c["unit"], c["series"], c["x"]
+    width, height, left, right, top, bottom = 640, 300, 64, 110, 40 + (22 if len(series) > 1 else 0), 34
+    vals = [v for s in series for v in s["values"]]
+    lo, hi = min(vals), max(vals)
+    lo = 0 if lo >= 0 and lo < (hi - lo) * 2 else lo
+    ticks = _ticks(lo, hi)
+    lo, hi = ticks[0], ticks[-1]
+    compact = max(abs(t) for t in ticks) >= 10000
+    sx = lambda i: left + (i / max(len(cats) - 1, 1)) * (width - left - right)
+    sy = lambda v: top + (1 - (v - lo) / ((hi - lo) or 1)) * (height - top - bottom)
+    out = [_legend(series, left, 48)]
+    for t in ticks:
+        y = sy(t)
+        out.append(f'<line x1="{left}" x2="{width - right}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>'
+                   f'<text x="{left - 8}" y="{y + 5:.1f}" fill="{MUTED}" font-size="13" text-anchor="end">'
+                   f'{escape(fmt(t, unit, compact=compact, tick=True))}</text>')
+    step = max(1, len(cats) // 6)
+    for i, cat in enumerate(cats):
+        if i % step == 0 or i == len(cats) - 1:
+            out.append(f'<text x="{sx(i):.1f}" y="{height - 10}" fill="{MUTED}" font-size="13" text-anchor="middle">'
+                       f'{escape(cat)}</text>')
+    for j, s in enumerate(series):
+        pts = " ".join(f"{sx(i):.1f},{sy(v):.1f}" for i, v in enumerate(s["values"]))
+        out.append(f'<polyline points="{pts}" fill="none" stroke="{SERIES[j]}" stroke-width="2" '
+                   f'stroke-linejoin="round" stroke-linecap="round"/>')
+        for i, v in enumerate(s["values"]):
+            out.append(f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r="4" fill="{SERIES[j]}" stroke="#fff" stroke-width="2">'
+                       f'<title>{escape(cats[i])}, {escape(s["name"])}: {escape(fmt(v, unit))}</title></circle>')
+        last = s["values"][-1]
+        out.append(f'<text x="{sx(len(cats) - 1) + 10:.1f}" y="{sy(last) + 5:.1f}" fill="{INK}" font-size="14">'
+                   f'{escape(fmt(last, unit))}</text>')
+    return _frame(width, height, c["title"], "".join(out))

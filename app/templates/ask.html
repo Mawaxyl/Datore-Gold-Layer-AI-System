@@ -27,6 +27,7 @@
   <div class="q">{{ c.question }}</div>
   <article class="card a">
     {% for para in c.answer.text.split('\n\n') %}<p>{{ para }}</p>{% endfor %}
+    {% if c.answer.chart %}{{ c.answer.chart | chart }}{% endif %}
     {% if c.answer.table %}
     <div class="tablewrap"><table>
       <thead><tr>{% for col in c.answer.table.columns %}<th>{{ col.replace('_', ' ') }}</th>{% endfor %}</tr></thead>

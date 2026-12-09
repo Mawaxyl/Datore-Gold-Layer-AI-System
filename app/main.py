@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import agent, config, gold, pipeline, store
+from . import agent, charts, config, gold, pipeline, store
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Datore gold demo", docs_url=None, redoc_url=None)
@@ -35,7 +35,7 @@ def month(d):
     return d.strftime("%b %Y") if d else ""
 
 
-templates.env.filters.update(money=money, pct=pct, month=month)
+templates.env.filters.update(money=money, pct=pct, month=month, chart=charts.render)
 
 store.init()
 

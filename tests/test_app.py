@@ -110,3 +110,31 @@ def test_upload_all_seven_files_builds_the_overview(client, tmp_path):
     page = c.post("/upload", files=files).text
     assert "Your overview is up to date" in page and "all 39 data checks passed" in page
     assert "Harbour Point" in c.get("/").text
+
+
+def test_ask_demo_draws_a_chart_from_real_figures(client):
+    pw, _ = test_admin_sets_up_two_clients_and_users.passwords
+    c = TestClient(client.app)
+    login(c, "ops@northgate.example", pw)
+    page = c.post("/ask", data={"question": "Which site has the highest absence?"}).text
+    assert '<figure class="chart"><svg' in page and "Absence rate by site this month" in page
+    assert "Harbour Point Tower, absence rate pct: 27.2%" in page     # tooltip carries the real figure
+
+
+def test_chart_tool_only_draws_from_the_last_query():
+    from app import agent
+    trace = {"queries": [], "last_table": None, "last_result": None, "chart": None}
+    assert "Run a query first" in agent._run_tool("northgate-facilities", "show_chart",
+                                                   {"type": "bar", "title": "t", "x_column": "a", "y_columns": ["b"]}, trace)
+    agent._run_tool("northgate-facilities", "run_sql",
+                    {"sql": "select client_name, revenue_gbp, labour_margin_pct from gold.gold_contract_month "
+                            "where month = '2026-11-01'"}, trace)
+    bad = agent._run_tool("northgate-facilities", "show_chart",
+                          {"type": "bar", "title": "t", "x_column": "client_name", "y_columns": ["made_up"]}, trace)
+    assert "not in the last query" in bad and trace["chart"] is None
+    mixed = agent._run_tool("northgate-facilities", "show_chart", {"type": "bar", "title": "t", "x_column": "client_name",
+                            "y_columns": ["revenue_gbp", "labour_margin_pct"]}, trace)
+    assert "share a unit" in mixed
+    ok = agent._run_tool("northgate-facilities", "show_chart", {"type": "bar", "title": "Revenue by contract",
+                         "x_column": "client_name", "y_columns": ["revenue_gbp"]}, trace)
+    assert ok.startswith("Chart added") and len(trace["chart"]["x"]) == 4
