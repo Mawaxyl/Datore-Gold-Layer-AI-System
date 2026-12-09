@@ -18,7 +18,8 @@ SCHEMA = """
 create table if not exists clients (
     client_id   text primary key,
     name        text not null,
-    created_at  text not null
+    created_at  text not null,
+    is_demo     integer not null default 0
 );
 create table if not exists users (
     email        text primary key,
@@ -81,6 +82,11 @@ def check_password(password: str, stored: str) -> bool:
 def init():
     with connect() as con:
         con.executescript(SCHEMA)
+        # Databases created before the demo flag existed: add it, and mark the Northgate demo client.
+        cols = [r[1] for r in con.execute("pragma table_info(clients)")]
+        if "is_demo" not in cols:
+            con.execute("alter table clients add column is_demo integer not null default 0")
+            con.execute("update clients set is_demo = 1 where client_id like 'northgate%'")
         if config.ADMIN_PASSWORD:
             con.execute(
                 """insert into users (email, name, password, role, client_id, created_at)
@@ -97,7 +103,7 @@ def slugify(name: str) -> str:
     return slug[:40] or "client"
 
 
-def create_client(name: str) -> str:
+def create_client(name: str, is_demo: bool = False) -> str:
     name = name.strip()
     if not name:
         raise ValueError("Enter the client's name.")
@@ -106,7 +112,8 @@ def create_client(name: str) -> str:
         client_id, n = base, 2
         while con.execute("select 1 from clients where client_id = ?", (client_id,)).fetchone():
             client_id, n = f"{base}-{n}", n + 1
-        con.execute("insert into clients values (?, ?, ?)", (client_id, name, now()))
+        con.execute("insert into clients (client_id, name, created_at, is_demo) values (?, ?, ?, ?)",
+                    (client_id, name, now(), 1 if is_demo else 0))
     return client_id
 
 

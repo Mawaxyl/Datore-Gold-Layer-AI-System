@@ -22,7 +22,7 @@ def test_wrong_password_is_refused(client):
 
 def test_admin_sets_up_two_clients_and_users(client):
     assert login(client, "admin@test.local", "admin-pass-123").headers["location"] == "/admin"
-    client.post("/admin/clients", data={"name": "Northgate Facilities"})
+    client.post("/admin/clients", data={"name": "Northgate Facilities", "demo": "1"})
     client.post("/admin/clients", data={"name": "Acme Cleaning"})
     page = client.post("/admin/users", data={"client_id": "northgate-facilities", "email": "ops@northgate.example",
                                              "name": "Ops"}).text
@@ -146,3 +146,38 @@ def test_ai_is_told_which_months_and_names_exist():
     assert "months September 2026 to November 2026" in facts and "DATE '2026-11-01'" in facts
     assert "CON-001: Harbour Point Estates" in facts and "HPT-01: Harbour Point Tower" in facts
     assert "Never assume a year" in agent.system_prompt("Northgate", facts)
+
+
+def test_sample_data_only_for_demo_clients(client):
+    c = TestClient(client.app)
+    login(c, "admin@test.local", "admin-pass-123")
+    page = c.get("/admin").text
+    # one Load sample data button: Northgate (demo); Acme and Upload Test are real clients
+    assert page.count('action="/admin/sample"') == 1
+    page = c.post("/admin/sample", data={"client_id": "acme-cleaning"}).text
+    assert "only be loaded into a demo client" in page
+    from app import pipeline
+    assert not pipeline.warehouse_path("acme-cleaning").exists()
+
+
+def test_illustrative_label_only_on_demo_clients(client):
+    c = TestClient(client.app)
+    login(c, "admin@test.local", "admin-pass-123")
+    c.post("/admin/view", data={"client_id": "northgate-facilities"})
+    assert "Illustrative data" in c.get("/").text
+    c.post("/admin/view", data={"client_id": "upload-test-ltd"})
+    assert "Illustrative data" not in c.get("/").text
+
+
+def test_old_database_marks_northgate_as_demo(tmp_path, monkeypatch):
+    import sqlite3
+    from app import config, store
+    monkeypatch.setattr(config, "DATA_ROOT", tmp_path)
+    con = sqlite3.connect(tmp_path / "platform.sqlite")
+    con.executescript("create table clients (client_id text primary key, name text not null, created_at text not null);"
+                      "insert into clients values ('northgate-facilities', 'Northgate Facilities', 'x');"
+                      "insert into clients values ('real-co', 'Real Co', 'x');")
+    con.commit(); con.close()
+    store.init()
+    assert store.get_client("northgate-facilities")["is_demo"] == 1
+    assert store.get_client("real-co")["is_demo"] == 0

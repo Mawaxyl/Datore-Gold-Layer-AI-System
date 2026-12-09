@@ -11,7 +11,8 @@
 <div class="grid4" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
   <form class="card" method="post" action="/admin/clients" style="display:flex;flex-direction:column;gap:14px">
     <h2>1. Add a client</h2>
-    <div class="field"><label for="cname">Client name</label><input id="cname" name="name" type="text" required placeholder=""></div>
+    <div class="field"><label for="cname">Client name</label><input id="cname" name="name" type="text" required></div>
+    <label style="display:flex;gap:10px;align-items:center;font-size:18px"><input type="checkbox" name="demo" value="1" style="width:22px;height:22px"> Demo client (illustrative data only, never a real client)</label>
     <button class="btn" type="submit">Add client</button>
   </form>
   <form class="card" method="post" action="/admin/users" style="display:flex;flex-direction:column;gap:14px">
@@ -28,20 +29,23 @@
   <h2>Clients</h2>
   {% if clients %}
   <div class="tablewrap"><table>
-    <thead><tr><th>Client</th><th>ID</th><th>Data</th><th></th></tr></thead>
+    <thead><tr><th>Client</th><th>ID</th><th>Type</th><th></th></tr></thead>
     <tbody>
     {% for c in clients %}
     <tr>
       <td>{{ c.name }}</td><td>{{ c.client_id }}</td>
       <td>
+        {% if c.is_demo %}
+        <span class="badge info">Demo</span>
         <form method="post" action="/admin/sample" style="display:inline"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn secondary" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">Load sample data</button></form>
+        {% else %}<span class="badge success">Client</span>{% endif %}
       </td>
       <td><form method="post" action="/admin/view"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">View as client</button></form></td>
     </tr>
     {% endfor %}
     </tbody>
   </table></div>
-  <p class="muted" style="font-size:17px">"Load sample data" fills a client with the synthetic Northgate exports and runs the full pipeline. For demos only.</p>
+  <p class="muted" style="font-size:17px">Real clients get their data through Upload data. "Load sample data" appears only on demo clients: it fills them with illustrative exports and runs the full checks.</p>
   {% else %}<p class="muted">No clients yet. Add the first one above.</p>{% endif %}
 </section>
 

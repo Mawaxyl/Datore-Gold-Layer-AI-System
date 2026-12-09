@@ -110,11 +110,11 @@ def admin(request: Request):
 
 
 @app.post("/admin/clients")
-def admin_create_client(request: Request, name: str = Form(...)):
+def admin_create_client(request: Request, name: str = Form(...), demo: str = Form("")):
     if not require_admin(request):
         return login_redirect()
     try:
-        client_id = store.create_client(name)
+        client_id = store.create_client(name, is_demo=bool(demo))
         request.session["viewing"] = client_id
         request.session["flash"] = {"tone": "success", "text": f"Client \"{name.strip()}\" created."}
     except ValueError as e:
@@ -149,6 +149,11 @@ def admin_view(request: Request, client_id: str = Form(...)):
 def admin_sample(request: Request, client_id: str = Form(...)):
     if not require_admin(request):
         return login_redirect()
+    client = store.get_client(client_id)
+    if not client or not client["is_demo"]:
+        request.session["flash"] = {"tone": "error",
+                                    "text": "Sample data can only be loaded into a demo client, never a real one."}
+        return RedirectResponse("/admin", status_code=303)
     result = pipeline.load_sample_data(client_id)
     request.session["viewing"] = client_id
     request.session["flash"] = {"tone": "success" if result["ok"] else "error",

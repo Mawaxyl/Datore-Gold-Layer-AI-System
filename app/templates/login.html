@@ -5,18 +5,19 @@
   <section class="pitch">
     <div class="brand" style="padding:0">Datore<small>YOUR DATA DEPARTMENT</small></div>
     <h1>Your numbers, from one source of truth.</h1>
-    <p>Upload your exports, and we turn T&amp;A, People, Scheduling and Finance data into one trusted view of every contract.</p>
-    <p style="font-size:18px">Demo environment  |  Illustrative data only</p>
+    <p>Bring your T&amp;A, People, Finance and Scheduling data together in one place: collected, cleaned and checked, so Finance's numbers and Operations' numbers finally agree.</p>
+    <p>Then ask your data a question in plain English.</p>
+    <p style="font-size:18px">The fractional data department for the Built Environment.</p>
   </section>
   <section class="form">
     <form method="post" action="/login">
       <h2 style="font-size:40px">Sign in</h2>
-      <p class="muted">Use the account your Datore contact set up for your organisation.</p>
+      <p class="muted">Sign in to your dashboards with the account your Datore team set up for you.</p>
       {% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
       <div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="username" required value="{{ email or '' }}"></div>
       <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
       <button class="btn" type="submit">Sign in</button>
-      <p class="muted" style="font-size:18px">No account yet? There is no public sign-up: your Datore contact adds your organisation and invites you.</p>
+      <p class="muted" style="font-size:18px">No account yet? Your Datore team sets up your organisation and invites you. There is no public sign-up.</p>
     </form>
   </section>
 </div>

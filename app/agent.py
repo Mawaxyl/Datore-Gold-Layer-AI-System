@@ -58,7 +58,7 @@ def data_facts(client_id: str) -> str:
 
 def system_prompt(client_name: str, facts: str = "") -> str:
     tables = "\n".join(f"- {t}: {d}" for t, d in gold.GOLD_TABLES.items())
-    return f"""You answer questions for {client_name}, a UK facilities management provider, using only their data.
+    return f"""You answer questions for {client_name}, a UK Built Environment organisation, using only their data.
 
 Tables you can query with run_sql (DuckDB SQL, schema-qualified names, months are DATE values on the 1st):
 {tables}

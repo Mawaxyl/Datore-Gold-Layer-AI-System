@@ -4,14 +4,14 @@
 {% if not data %}
 <div class="empty">
   <h1>Overview</h1>
-  <p class="lede">No data yet. Upload your T&amp;A, People, Scheduling and Finance exports to see your contracts here.</p>
+  <p class="lede">No data yet. Upload your T&amp;A, People, Finance and Scheduling exports to see every contract here, from one source of truth.</p>
   <a class="btn" href="/upload">Upload data</a>
 </div>
 {% else %}
 <header style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px">
   <div style="display:flex;flex-direction:column;gap:8px">
     <h1>Overview</h1>
-    <p class="lede">{{ data.latest.strftime('%B %Y') }}{% if data.prev %}, compared with {{ data.prev.strftime('%B') }}{% endif %}  |  Illustrative data</p>
+    <p class="lede">{{ data.latest.strftime('%B %Y') }}{% if data.prev %}, compared with {{ data.prev.strftime('%B') }}{% endif %}{% if client.is_demo %}  |  Illustrative data{% endif %}</p>
   </div>
   <a class="btn" href="/ask">Ask about this month</a>
 </header>

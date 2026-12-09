@@ -69,7 +69,7 @@ EXPORTS = {
         "notes": "One row per agency invoice line, per site per week. Dates as yyyy-mm-dd.",
     },
 }
-SOURCES = ["T&A", "People (HR)", "Scheduling", "Finance"]
+SOURCES = ["T&A", "People (HR)", "Finance", "Scheduling"]   # Datore's approved order
 
 _locks: dict[str, threading.Lock] = {}
 
