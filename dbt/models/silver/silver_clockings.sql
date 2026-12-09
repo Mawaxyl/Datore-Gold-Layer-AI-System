@@ -1,4 +1,4 @@
--- T&A clockings: drop duplicate export rows, parse UK timestamps, match each site to the site list
+-- Time & Attendance (T&A) clockings: drop duplicate export rows, parse UK timestamps, match each site to the site list
 -- and each person to HR (exact reference first, then by number).
 with deduped as (
     select distinct client_id, payroll_no, employee_name, site, clock_in, clock_out

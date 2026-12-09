@@ -26,7 +26,7 @@ from pathlib import Path
 from . import config, mapping, normalise
 from .standard_model import DATASETS, MINIMUM, ORDER, STANDARD_FILES
 
-SOURCES = ["T&A", "People (HR)", "Finance", "Scheduling"]   # Datore's approved order
+SOURCES = ["Time & Attendance (T&A)", "People (HR)", "Finance", "Scheduling"]   # Datore's approved order
 
 EXAMPLES = {   # one example row per standard file, for the optional example downloads
     "clockings": ["7", "JANE SMITH", "HPT-01", "03/11/2026 06:02", "03/11/2026 14:05"],

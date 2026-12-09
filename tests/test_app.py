@@ -209,7 +209,7 @@ def test_real_style_messy_files_map_and_build(client):
     assert round(rows[0]["direct_labour_gbp"], 2) == round(8 * 13.5 + 8 * 15.1 + 8 * 12.9, 2)
     health = {(h["source_system"], h["check_name"]): h["issue_count"]
               for h in gold.records("messy-real-co", "select * from gold.gold_data_health")}
-    assert health[("T&A", "Rows we could not read (bad dates or amounts)")] == 1
+    assert health[("Time & Attendance (T&A)", "Rows we could not read (bad dates or amounts)")] == 1
     health = {k[1]: v for k, v in health.items()}
     assert health["Missing clock-out (8 hours assumed)"] == 1
     assert health["Clockings at sites not in the site list"] == 0

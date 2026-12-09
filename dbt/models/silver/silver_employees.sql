@@ -1,4 +1,4 @@
--- One row per employee. employee_key matches T&A references exactly; employee_num matches on the digits
+-- One row per employee. employee_key matches Time & Attendance (T&A) references exactly; employee_num matches on the digits
 -- (so T&A's "7" or "007" still finds HR's "EMP0007").
 select distinct on (upper(trim(e.employee_id)))
     e.client_id,

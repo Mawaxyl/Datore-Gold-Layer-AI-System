@@ -1,20 +1,20 @@
 -- What the cleaning found and fixed. Feeds the client's data health score.
 -- Checks on an empty dataset are left out, so a client who has not sent that system yet is not marked down.
 with checks as (
-    select 'T&A' as source_system, 'Duplicate export rows removed' as check_name,
+    select 'Time & Attendance (T&A)' as source_system, 'Duplicate export rows removed' as check_name,
            (select count(*) from {{ ref('bronze_ta_clockings') }}) - (select count(*) from {{ ref('silver_clockings') }}) as issue_count,
            (select count(*) from {{ ref('bronze_ta_clockings') }}) as total_records
     union all
-    select 'T&A', 'Missing clock-out (8 hours assumed)', count(*) filter (where is_missing_clock_out), count(*)
+    select 'Time & Attendance (T&A)', 'Missing clock-out (8 hours assumed)', count(*) filter (where is_missing_clock_out), count(*)
     from {{ ref('silver_clockings') }}
     union all
-    select 'T&A', 'Clockings not matched to an employee', count(*) filter (where is_unmatched_employee), count(*)
+    select 'Time & Attendance (T&A)', 'Clockings not matched to an employee', count(*) filter (where is_unmatched_employee), count(*)
     from {{ ref('silver_clockings') }}
     union all
-    select 'T&A', 'Clockings at sites not in the site list', count(*) filter (where is_unknown_site), count(*)
+    select 'Time & Attendance (T&A)', 'Clockings at sites not in the site list', count(*) filter (where is_unknown_site), count(*)
     from {{ ref('silver_clockings') }}
     union all
-    select 'T&A', 'Site written differently, matched to the site list',
+    select 'Time & Attendance (T&A)', 'Site written differently, matched to the site list',
            count(*) filter (where site_code is not null and upper(trim(site_raw)) <> site_code), count(*)
     from {{ ref('silver_clockings') }}
     union all

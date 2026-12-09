@@ -6,11 +6,11 @@ The definition lives in `app/standard_model.py`; this page is generated from it.
 
 ## What gold needs
 
-**Minimum to build gold:** People (HR): employees, T&A: clockings, Finance: sites and contracts link, Finance: contracts. The other datasets are optional and each unlocks more metrics.
+**Minimum to build gold:** People (HR): employees, Time & Attendance (T&A): clockings, Finance: sites and contracts link, Finance: contracts. The other datasets are optional and each unlocks more metrics.
 
 | System | Dataset | Needed? | Unlocks |
 |---|---|---|---|
-| T&A | T&A: clockings | Yes | Hours actually worked and direct labour cost |
+| Time & Attendance (T&A) | Time & Attendance (T&A): clockings | Yes | Hours actually worked and direct labour cost |
 | People (HR) | People (HR): employees | Yes | Labour cost per hour worked, absence by site |
 | People (HR) | People (HR): absence | Optional | Absence rate by site |
 | Finance | Finance: contracts | Yes | Revenue, labour margin and budget variance per contract |
@@ -18,7 +18,7 @@ The definition lives in `app/standard_model.py`; this page is generated from it.
 | Finance | Finance: agency invoices | Optional | Agency spend per contract |
 | Scheduling | Scheduling: shifts | Optional | Shift cover, fill rate and agency share of shifts |
 
-## T&A: clockings
+## Time & Attendance (T&A): clockings
 
 | Field | Required | Column names we recognise |
 |---|---|---|

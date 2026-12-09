@@ -1,7 +1,7 @@
 -- The standard Datore contract view: revenue, labour and margin per contract per month.
 -- Same columns for every client. Definitions live in the metric_definitions seed.
 with months as (
-    -- every month with work recorded, from T&A or Scheduling, whichever the client has sent
+    -- every month with work recorded, from Time & Attendance (T&A) or Scheduling, whichever the client has sent
     select distinct client_id, date_trunc('month', work_date) as month from {{ ref('silver_clockings') }}
     union
     select distinct client_id, date_trunc('month', shift_date) from {{ ref('silver_shifts') }}

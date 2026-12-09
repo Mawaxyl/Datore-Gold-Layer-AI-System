@@ -7,7 +7,7 @@ A working bronze → silver → gold pipeline for a fictional FM provider ("Nort
 ## What's here
 
 ```
-data_gen/generate.py   Makes messy CSV exports: HR, absence, T&A, scheduling, finance
+data_gen/generate.py   Makes messy CSV exports: HR, absence, Time & Attendance (T&A), scheduling, finance
 data/raw/              Where the exports land (regenerated, not committed)
 data/warehouse.duckdb  The local warehouse (regenerated, not committed)
 dbt/                   The pipeline
@@ -45,7 +45,7 @@ python -c "import duckdb; c=duckdb.connect('../data/warehouse.duckdb', read_only
 
 | Mess in the raw exports | Fixed in silver |
 |---|---|
-| T&A uses `7` or `007`, HR uses `EMP0007` | Matched to one person |
+| Time & Attendance (T&A) uses `7` or `007`, HR uses `EMP0007` | Matched to one person |
 | Site codes like `hpt 01`, `Hpt01` | Standardised to `HPT-01` |
 | UK date strings, missing clock-outs | Parsed; 8 hours assumed and flagged |
 | Duplicate export rows | Removed and counted |

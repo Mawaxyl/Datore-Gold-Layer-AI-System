@@ -31,8 +31,8 @@ DATASETS = {
         },
     },
     "clockings": {
-        "label": "T&A: clockings",
-        "source": "T&A",
+        "label": "Time & Attendance (T&A): clockings",
+        "source": "Time & Attendance (T&A)",
         "unlocks": "Hours actually worked and direct labour cost",
         "fields": {
             "employee_ref": {"label": "Employee ID / payroll number", "required": True,
@@ -130,7 +130,7 @@ DATASETS = {
 
 # Gold needs these four; the rest add metrics.
 MINIMUM = ["employees", "clockings", "sites", "contracts"]
-ORDER = ["clockings", "employees", "absence", "contracts", "sites", "agency_invoices", "shifts"]   # T&A, People, Finance, Scheduling
+ORDER = ["clockings", "employees", "absence", "contracts", "sites", "agency_invoices", "shifts"]   # Time & Attendance, People, Finance, Scheduling
 
 # The standard files the cleaning layer (dbt) reads, one per dataset, with the column names it expects.
 STANDARD_FILES = {
