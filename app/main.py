@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 
 from fastapi import FastAPI, File, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
@@ -206,6 +206,16 @@ async def upload(request: Request, files: list[UploadFile] = File(...)):
         build = pipeline.build(cid)
         request.session["build"] = {"ok": build["ok"], "summary": build["summary"], "errors": build["errors"]}
     return RedirectResponse("/upload", status_code=303)
+
+
+@app.get("/templates/{export}")
+def download_template(request: Request, export: str):
+    if not current_user(request):
+        return login_redirect()
+    if export not in pipeline.EXPORTS:
+        return PlainTextResponse("Unknown template", status_code=404)
+    return PlainTextResponse(pipeline.template_csv(export), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="{export}"'})
 
 
 @app.get("/ask", response_class=HTMLResponse)

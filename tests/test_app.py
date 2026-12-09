@@ -77,6 +77,11 @@ def test_upload_recognises_files_and_rejects_others(client):
     assert "Recognised as Finance" in page
     assert "Only CSV files" in page
     assert "could not tell which system" in page
+    broken = b"invoice_no,site_code\nAG-1,HPT-01\n"
+    page = c.post("/upload", files=[("files", ("broken.csv", broken, "text/csv"))]).text
+    assert "missing columns: week_commencing, hours, amount_gbp" in page
+    t = c.get("/templates/hr_absence.csv")
+    assert t.status_code == 200 and t.text.startswith("employee_id,absence_start,absence_end,reason")
 
 
 def test_sql_guard():
@@ -88,3 +93,20 @@ def test_sql_guard():
             gold.query("northgate-facilities", bad)
     cols, rows = gold.query("northgate-facilities", "select count(*) as n from gold.gold_contract_month")
     assert rows[0][0] == 12
+
+
+def test_upload_all_seven_files_builds_the_overview(client, tmp_path):
+    """The real-data path: a client with no sample data uploads their own seven exports."""
+    import sys
+    from app import config
+    sys.path.insert(0, str(config.REPO_ROOT / "data_gen"))
+    import generate
+    generate.main(tmp_path, seed=7)
+    c = TestClient(client.app)
+    login(c, "admin@test.local", "admin-pass-123")
+    c.post("/admin/clients", data={"name": "Upload Test Ltd"})
+    c.post("/admin/view", data={"client_id": "upload-test-ltd"})
+    files = [("files", (p.name.upper(), p.read_bytes(), "text/csv")) for p in sorted(tmp_path.glob("*.csv"))]
+    page = c.post("/upload", files=files).text
+    assert "Your overview is up to date" in page and "all 39 data checks passed" in page
+    assert "Harbour Point" in c.get("/").text

@@ -42,6 +42,22 @@
 </section>
 
 <section style="display:flex;flex-direction:column;gap:12px">
+  <h2>What to upload</h2>
+  <p class="muted">Seven CSV files from four systems. Your overview updates once all seven are in and pass every check.
+  Download a template to see the exact columns, with one example row.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>System</th><th>File</th><th>Columns</th><th>Notes</th><th></th></tr></thead>
+    <tbody>
+    {% for s in sources %}{% for e in s.exports %}
+      <tr><td>{{ s.source }}</td><td>{{ e.name }}</td><td style="font-size:16px">{{ e.columns | join(', ') }}</td>
+      <td style="font-size:16px;min-width:260px">{{ e.notes }}</td>
+      <td style="white-space:nowrap">{% if e.have %}<span class="badge success">Received</span><br>{% endif %}<a href="/templates/{{ e.name }}">Template</a></td></tr>
+    {% endfor %}{% endfor %}
+    </tbody>
+  </table></div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:12px">
   <h2>Recent uploads</h2>
   {% if log %}
   <div class="tablewrap"><table>

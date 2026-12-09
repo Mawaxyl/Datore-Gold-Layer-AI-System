@@ -22,13 +22,52 @@ from . import config
 # Each export we accept: the file name the pipeline expects, the system it comes from,
 # and a column that only that export has (how we recognise a file whatever it is called).
 EXPORTS = {
-    "ta_clockings.csv":        {"source": "T&A",         "marker": "payroll no"},
-    "hr_employees.csv":        {"source": "People (HR)", "marker": "job_title"},
-    "hr_absence.csv":          {"source": "People (HR)", "marker": "absence_start"},
-    "sched_shifts.csv":        {"source": "Scheduling",  "marker": "shift_id"},
-    "fin_contracts.csv":       {"source": "Finance",     "marker": "monthly_value_gbp"},
-    "fin_sites.csv":           {"source": "Finance",     "marker": "site_name"},
-    "fin_agency_invoices.csv": {"source": "Finance",     "marker": "invoice_no"},
+    "ta_clockings.csv": {
+        "source": "T&A", "marker": "payroll no",
+        "columns": ["Payroll No", "Employee Name", "Site", "Clock In", "Clock Out"],
+        "example": ["7", "JANE SMITH", "HPT-01", "03/11/2026 06:02", "03/11/2026 14:05"],
+        "notes": "One row per clocking. Payroll No is the number in the HR employee ID (EMP0007 -> 7). "
+                 "Dates as dd/mm/yyyy HH:MM. Clock Out may be blank (8 hours is assumed and flagged).",
+    },
+    "hr_employees.csv": {
+        "source": "People (HR)", "marker": "job_title",
+        "columns": ["employee_id", "full_name", "job_title", "base_site", "hourly_rate", "start_date", "status"],
+        "example": ["EMP0007", "Jane Smith", "Cleaning Operative", "HPT-01", "13.50", "2024-03-21", "Active"],
+        "notes": "One row per person. employee_id as EMP plus a number. hourly_rate in pounds (a £ sign is fine). "
+                 "Dates as yyyy-mm-dd.",
+    },
+    "hr_absence.csv": {
+        "source": "People (HR)", "marker": "absence_start",
+        "columns": ["employee_id", "absence_start", "absence_end", "reason"],
+        "example": ["EMP0007", "2026-11-18", "2026-11-21", "Sickness"],
+        "notes": "One row per absence spell, first and last day included. Dates as yyyy-mm-dd.",
+    },
+    "sched_shifts.csv": {
+        "source": "Scheduling", "marker": "shift_id",
+        "columns": ["shift_id", "site_code", "shift_date", "shift_name", "start_time", "end_time",
+                    "assigned_employee_id", "cover_type"],
+        "example": ["SH000001", "HPT-01", "2026-11-03", "Early", "06:00", "14:00", "EMP0007", "Direct"],
+        "notes": "One row per scheduled shift. cover_type is Direct, Agency or Unfilled. "
+                 "assigned_employee_id is blank for Agency and Unfilled.",
+    },
+    "fin_contracts.csv": {
+        "source": "Finance", "marker": "monthly_value_gbp",
+        "columns": ["contract_id", "client_name", "monthly_value_gbp", "monthly_labour_budget_gbp"],
+        "example": ["CON-001", "Harbour Point Estates", "58900", "50200"],
+        "notes": "One row per contract. client_name is your end client. Values are monthly, in pounds.",
+    },
+    "fin_sites.csv": {
+        "source": "Finance", "marker": "site_name",
+        "columns": ["site_code", "site_name", "contract_id"],
+        "example": ["HPT-01", "Harbour Point Tower", "CON-001"],
+        "notes": "One row per site, linking it to its contract. Site codes must match T&A and Scheduling.",
+    },
+    "fin_agency_invoices.csv": {
+        "source": "Finance", "marker": "invoice_no",
+        "columns": ["invoice_no", "site_code", "week_commencing", "hours", "amount_gbp"],
+        "example": ["AG-00001", "HPT-01", "2026-11-02", "16", "376.00"],
+        "notes": "One row per agency invoice line, per site per week. Dates as yyyy-mm-dd.",
+    },
 }
 SOURCES = ["T&A", "People (HR)", "Scheduling", "Finance"]
 
@@ -62,18 +101,35 @@ def _write_log(client_id, entries):
     _log_path(client_id).write_text(json.dumps(entries[-50:], indent=1))
 
 
-def detect_export(content: bytes):
-    """Works out which export a CSV is from its header row. Returns the expected file name or None."""
+def _header(content: bytes):
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = content.decode("latin-1")
-    header = next(csv.reader(io.StringIO(text)), [])
-    cols = {h.strip().lower() for h in header}
+    return [h.strip() for h in next(csv.reader(io.StringIO(text)), [])]
+
+
+def detect_export(content: bytes):
+    """Works out which export a CSV is from its header row. Returns the expected file name or None."""
+    cols = {h.lower() for h in _header(content)}
     for name, spec in EXPORTS.items():
         if spec["marker"] in cols:
             return name
     return None
+
+
+def missing_columns(export: str, content: bytes):
+    have = {h.lower() for h in _header(content)}
+    return [c for c in EXPORTS[export]["columns"] if c.lower() not in have]
+
+
+def template_csv(export: str) -> str:
+    spec = EXPORTS[export]
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(spec["columns"])
+    w.writerow(spec["example"])
+    return out.getvalue()
 
 
 def save_upload(client_id: str, filename: str, content: bytes) -> dict:
@@ -83,7 +139,13 @@ def save_upload(client_id: str, filename: str, content: bytes) -> dict:
         return {"file": filename, "ok": False, "message": "File is over 50 MB."}
     export = detect_export(content)
     if not export:
-        return {"file": filename, "ok": False, "message": "We could not tell which system this file came from."}
+        return {"file": filename, "ok": False,
+                "message": "We could not tell which system this file came from. Use one of the templates below."}
+    missing = missing_columns(export, content)
+    if missing:
+        return {"file": filename, "ok": False,
+                "message": f"Looks like {EXPORTS[export]['source']} ({export}) but is missing columns: "
+                           + ", ".join(missing) + ". Check it against the template."}
     rows = max(content.count(b"\n") - 1, 0)
     raw_dir(client_id).mkdir(parents=True, exist_ok=True)
     # Never trust the uploaded name: the file is saved under the name the pipeline expects.
@@ -106,6 +168,8 @@ def source_status(client_id: str):
         latest = max((have[f] for f in got), default=None)
         out.append({
             "source": source,
+            "exports": [{"name": f, "columns": EXPORTS[f]["columns"], "notes": EXPORTS[f]["notes"],
+                         "have": f in have} for f in files],
             "files": files,
             "missing": [f for f in files if f not in have],
             "complete": len(got) == len(files),
