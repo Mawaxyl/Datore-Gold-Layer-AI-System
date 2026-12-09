@@ -41,15 +41,35 @@ TOOLS_SPEC = [
 ]
 
 
-def system_prompt(client_name: str) -> str:
+def data_facts(client_id: str) -> str:
+    """What this client's data actually holds, so the AI never guesses a year or a name."""
+    try:
+        _, rows = gold.query(client_id, "select min(month), max(month) from gold.gold_contract_month")
+        first, last = rows[0]
+        _, contracts = gold.query(client_id, "select distinct contract_id, client_name from gold.gold_contract_month order by 1")
+        _, sites = gold.query(client_id, "select distinct site_code, site_name, contract_id from gold.gold_site_month_workforce order by 1")
+    except gold.QueryError:
+        return ""
+    return (f"Data available: months {first:%B %Y} to {last:%B %Y}. The latest month is {last:%B %Y} "
+            f"(month = DATE '{last:%Y-%m-%d}').\n"
+            f"Contracts (contract_id: end client): " + "; ".join(f"{c}: {n}" for c, n in contracts) + "\n"
+            f"Sites (site_code: name, contract): " + "; ".join(f"{c}: {n}, {k}" for c, n, k in sites))
+
+
+def system_prompt(client_name: str, facts: str = "") -> str:
     tables = "\n".join(f"- {t}: {d}" for t, d in gold.GOLD_TABLES.items())
     return f"""You answer questions for {client_name}, a UK facilities management provider, using only their data.
 
 Tables you can query with run_sql (DuckDB SQL, schema-qualified names, months are DATE values on the 1st):
 {tables}
 
+{facts}
+
 Rules:
 - Every figure you give must come from a query you ran in this conversation. Never estimate or invent numbers.
+- A month named without a year means the most recent such month in the data above. "This month" or "latest" means
+  the latest month. Never assume a year from your own knowledge.
+- If a query returns no rows, check your filters against the data above and try again before saying there is no data.
 - Use get_metric_definitions when a question depends on what a metric means.
 - If the data cannot answer the question, say so plainly and say what data would answer it.
 - British English, pounds as £12,345, percentages to one decimal place, months as "November 2026".
@@ -104,7 +124,7 @@ def _ask_anthropic(client_id, client_name, question, trace):
     messages = [{"role": "user", "content": question}]
     for _ in range(MAX_STEPS):
         resp = client.messages.create(model=config.ANTHROPIC_MODEL, max_tokens=1200,
-                                      system=system_prompt(client_name), tools=tools, messages=messages)
+                                      system=system_prompt(client_name, data_facts(client_id)), tools=tools, messages=messages)
         messages.append({"role": "assistant", "content": resp.content})
         uses = [b for b in resp.content if b.type == "tool_use"]
         if not uses:
@@ -131,7 +151,8 @@ def _ask_azure_openai(client_id, client_name, question, trace):
     client = _azure_client()
     tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                "parameters": t["schema"]}} for t in TOOLS_SPEC]
-    messages = [{"role": "system", "content": system_prompt(client_name)}, {"role": "user", "content": question}]
+    messages = [{"role": "system", "content": system_prompt(client_name, data_facts(client_id))},
+                {"role": "user", "content": question}]
     for _ in range(MAX_STEPS):
         resp = client.chat.completions.create(model=config.AZURE_OPENAI_DEPLOYMENT, messages=messages, tools=tools)
         msg = resp.choices[0].message

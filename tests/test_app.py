@@ -138,3 +138,11 @@ def test_chart_tool_only_draws_from_the_last_query():
     ok = agent._run_tool("northgate-facilities", "show_chart", {"type": "bar", "title": "Revenue by contract",
                          "x_column": "client_name", "y_columns": ["revenue_gbp"]}, trace)
     assert ok.startswith("Chart added") and len(trace["chart"]["x"]) == 4
+
+
+def test_ai_is_told_which_months_and_names_exist():
+    from app import agent
+    facts = agent.data_facts("northgate-facilities")
+    assert "months September 2026 to November 2026" in facts and "DATE '2026-11-01'" in facts
+    assert "CON-001: Harbour Point Estates" in facts and "HPT-01: Harbour Point Tower" in facts
+    assert "Never assume a year" in agent.system_prompt("Northgate", facts)
