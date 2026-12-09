@@ -91,10 +91,20 @@ def _ask_anthropic(client_id, client_name, question, trace):
     return "I could not finish working that out. Try a narrower question."
 
 
-def _ask_azure_openai(client_id, client_name, question, trace):
+def _azure_client():
+    """Foundry's newer endpoints end in /openai/v1 and speak the plain OpenAI API (no api-version).
+    Older Azure OpenAI endpoints (https://<name>.openai.azure.com/) need AzureOpenAI and an api-version."""
+    endpoint = config.AZURE_OPENAI_ENDPOINT.strip()
+    if "/openai/v1" in endpoint:
+        from openai import OpenAI
+        return OpenAI(base_url=endpoint.rstrip("/") + "/", api_key=config.AZURE_OPENAI_API_KEY)
     from openai import AzureOpenAI
-    client = AzureOpenAI(azure_endpoint=config.AZURE_OPENAI_ENDPOINT, api_key=config.AZURE_OPENAI_API_KEY,
-                         api_version=config.AZURE_OPENAI_API_VERSION)
+    return AzureOpenAI(azure_endpoint=endpoint, api_key=config.AZURE_OPENAI_API_KEY,
+                       api_version=config.AZURE_OPENAI_API_VERSION)
+
+
+def _ask_azure_openai(client_id, client_name, question, trace):
+    client = _azure_client()
     tools = [{"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                "parameters": t["schema"]}} for t in TOOLS_SPEC]
     messages = [{"role": "system", "content": system_prompt(client_name)}, {"role": "user", "content": question}]
