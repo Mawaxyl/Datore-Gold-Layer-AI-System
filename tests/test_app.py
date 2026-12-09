@@ -1,0 +1,90 @@
+"""End-to-end checks of the web app with the demo AI. Runs the real dbt pipeline (about 10 seconds)."""
+
+import re
+
+from fastapi.testclient import TestClient
+
+
+def login(c, email, password):
+    return c.post("/login", data={"email": email, "password": password}, follow_redirects=False)
+
+
+def test_pages_need_sign_in(client):
+    for path in ("/", "/upload", "/ask", "/admin"):
+        r = client.get(path, follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == "/login"
+
+
+def test_wrong_password_is_refused(client):
+    r = login(client, "admin@test.local", "nope")
+    assert r.status_code == 200 and "match" in r.text
+
+
+def test_admin_sets_up_two_clients_and_users(client):
+    assert login(client, "admin@test.local", "admin-pass-123").headers["location"] == "/admin"
+    client.post("/admin/clients", data={"name": "Northgate Facilities"})
+    client.post("/admin/clients", data={"name": "Acme Cleaning"})
+    page = client.post("/admin/users", data={"client_id": "northgate-facilities", "email": "ops@northgate.example",
+                                             "name": "Ops"}).text
+    pw = re.search(r"One-time password: (\S+)", page).group(1)
+    page2 = client.post("/admin/users", data={"client_id": "acme-cleaning", "email": "fd@acme.example"}).text
+    pw2 = re.search(r"One-time password: (\S+)", page2).group(1)
+    client.post("/admin/sample", data={"client_id": "northgate-facilities"})
+    client.post("/logout")
+    test_admin_sets_up_two_clients_and_users.passwords = (pw, pw2)
+
+
+def test_client_sees_own_overview(client):
+    pw, _ = test_admin_sets_up_two_clients_and_users.passwords
+    c = TestClient(client.app)
+    assert login(c, "ops@northgate.example", pw).headers["location"] == "/"
+    page = c.get("/").text
+    assert "Northgate Facilities" in page
+    assert "Harbour Point Estates" in page          # a contract from the gold layer
+    assert "Agency spend rose sharply" in page      # the planted story is found
+    assert "Data health" in page
+
+
+def test_other_client_sees_nothing_of_northgate(client):
+    _, pw2 = test_admin_sets_up_two_clients_and_users.passwords
+    c = TestClient(client.app)
+    login(c, "fd@acme.example", pw2)
+    page = c.get("/").text
+    assert "Acme Cleaning" in page and "No data yet" in page
+    assert "Harbour Point" not in page
+    # a client user cannot switch clients through the admin route
+    assert c.post("/admin/view", data={"client_id": "northgate-facilities"}, follow_redirects=False).status_code == 303
+    assert "Harbour Point" not in c.get("/").text
+
+
+def test_ask_demo_answers_from_real_figures(client):
+    pw, _ = test_admin_sets_up_two_clients_and_users.passwords
+    c = TestClient(client.app)
+    login(c, "ops@northgate.example", pw)
+    page = c.post("/ask", data={"question": "Why did agency spend jump?"}).text
+    assert "Harbour Point Estates" in page and "Harbour Point Tower" in page
+    assert "Show how this was worked out" in page
+
+
+def test_upload_recognises_files_and_rejects_others(client):
+    pw, _ = test_admin_sets_up_two_clients_and_users.passwords
+    c = TestClient(client.app)
+    login(c, "ops@northgate.example", pw)
+    good = b"invoice_no,site_code,week_commencing,hours,amount_gbp\nAG-1,HPT-01,2026-11-02,8,188.00\n"
+    page = c.post("/upload", files=[("files", ("agency.csv", good, "text/csv")),
+                                    ("files", ("notes.txt", b"hello", "text/plain")),
+                                    ("files", ("mystery.csv", b"a,b\n1,2\n", "text/csv"))]).text
+    assert "Recognised as Finance" in page
+    assert "Only CSV files" in page
+    assert "could not tell which system" in page
+
+
+def test_sql_guard():
+    import pytest
+    from app import gold
+    for bad in ["drop table gold.gold_data_health", "select 1; select 2", "select * from bronze.bronze_hr_employees",
+                "select * from read_csv('/etc/passwd')", "attach 'x.db'"]:
+        with pytest.raises(gold.QueryError):
+            gold.query("northgate-facilities", bad)
+    cols, rows = gold.query("northgate-facilities", "select count(*) as n from gold.gold_contract_month")
+    assert rows[0][0] == 12

@@ -5,5 +5,5 @@ datore_gold:
   outputs:
     local:
       type: duckdb
-      path: "../data/warehouse.duckdb"
+      path: "{{ env_var('DATORE_WAREHOUSE', '../data/warehouse.duckdb') }}"
       threads: 4

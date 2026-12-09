@@ -1,2 +1,13 @@
-dbt-duckdb>=1.9
-duckdb>=1.1
+# Data pipeline
+dbt-duckdb>=1.9,<2
+duckdb>=1.1,<2
+# Web app
+fastapi>=0.115
+uvicorn[standard]>=0.30
+gunicorn>=22
+jinja2>=3.1
+python-multipart>=0.0.9
+itsdangerous>=2.2
+# AI providers (only the one you configure is used)
+anthropic>=0.40
+openai>=1.50

@@ -68,10 +68,42 @@ Absence at **Harbour Point Tower (HPT-01)** jumps to about 27% in November. Agen
 
 Every row carries `client_id`, so going multi-client later means loading more clients, not redesigning.
 
-## Roadmap for the demo
+## The web app
 
-1. **Data foundation** ✅ this repo
-2. **AI agent:** Claude API with read-only tools over the gold schema and `metric_definitions`, plus an MCP server exposing the same tools
-3. **Demo app:** sign-in for one demo client, the gold numbers, data health, and an "Ask your data" chat
-4. **Hosting:** cheap cloud hosting for the live demo
-5. **Fabric port (optional):** swap the dbt target from DuckDB to Fabric and show Power BI on gold
+```
+app/main.py       pages and routes: sign in, Datore admin, Overview, Upload data, Ask your data
+app/store.py      the platform's own small database: clients, users, chat history (SQLite)
+app/pipeline.py   uploads: recognises each CSV, saves it in that client's folder, runs dbt for that client
+app/gold.py       read-only queries on a client's gold tables, with the SQL guard rails
+app/agent.py      "Ask your data": the AI's two tools, Claude / Azure OpenAI providers, and demo mode
+app/templates/    the screens (Datore Design System colours and type)
+tests/            end-to-end tests: sign-in, client isolation, upload, pipeline, Ask
+```
+
+Every client has its own folder and its own warehouse file, so one client's numbers can never appear in another client's screens. A new upload is built into a separate file and only replaces the live one when every data test passes.
+
+### Run it on your laptop
+
+```powershell
+pip install -r requirements-dev.txt
+copy .env.example .env        # then edit .env
+python -m uvicorn app.main:app --reload
+```
+
+Open http://localhost:8000, sign in with ADMIN_EMAIL / ADMIN_PASSWORD from `.env`, add a client, click **Load sample data**, then **View as client**.
+
+Run the tests with `python -m pytest -q`.
+
+### Ask your data: AI providers
+
+| Setting | What answers questions |
+|---|---|
+| nothing set | **Demo mode**: fixed rules run real queries and write the answer. No AI, no cost. Labelled on screen |
+| `ANTHROPIC_API_KEY` | Claude |
+| `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT` | A model you deploy in Azure |
+
+The AI can only run single read-only SELECT queries on the gold tables and read the metric definitions.
+
+### Put it online
+
+See [docs/AZURE_SETUP.md](docs/AZURE_SETUP.md). After the one-off set-up, every push to `main` is tested and deployed automatically.

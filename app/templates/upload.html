@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% block title %}Upload data{% endblock %}
+{% block main %}
+<header style="display:flex;flex-direction:column;gap:8px">
+  <h1>Upload data</h1>
+  <p class="lede">Drop the exports from your systems. We check, clean and join them, then update your overview.</p>
+</header>
+
+{% if results %}
+<div class="card" role="status" style="display:flex;flex-direction:column;gap:8px">
+  <h2>Files received</h2>
+  {% for r in results %}<div><span class="badge {{ 'success' if r.ok else 'error' }}">{{ 'Recognised' if r.ok else 'Not used' }}</span> {{ r.file }}: {{ r.message }}</div>{% endfor %}
+</div>
+{% endif %}
+{% if build %}
+<div class="alert {{ 'success' if build.ok else 'error' }}" role="status">
+  <strong>{{ 'Your overview is up to date' if build.ok else 'This upload failed its checks' }}</strong>
+  <span>{{ build.summary if build.ok else 'Your overview still shows the last good data. ' ~ (build.errors | join('; ')) }}</span>
+</div>
+{% endif %}
+
+<form class="drop" method="post" action="/upload" enctype="multipart/form-data">
+  <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="#12224B" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>
+  <label for="files" style="font-size:26px;font-weight:600">Choose CSV exports</label>
+  <p class="muted" style="font-size:18px">Up to 10 files at a time, 50 MB each. We work out which system each file came from.</p>
+  <input id="files" name="files" type="file" accept=".csv" multiple required>
+  <button class="btn" type="submit">Upload and check</button>
+</form>
+
+<section style="display:flex;flex-direction:column;gap:12px">
+  <h2>Your sources</h2>
+  <div class="grid4">
+  {% for s in sources %}
+    <div class="card" style="display:flex;flex-direction:column;gap:8px">
+      <div style="font-size:22px;font-weight:700">{{ s.source }}</div>
+      <div class="muted" style="font-size:18px">{{ ('Updated ' ~ s.updated) if s.updated else 'Nothing yet' }}</div>
+      {% if s.complete %}<span class="badge success">Up to date</span>
+      {% else %}<span class="badge warning">Needs {{ s.missing | join(', ') }}</span>{% endif %}
+    </div>
+  {% endfor %}
+  </div>
+</section>
+
+<section style="display:flex;flex-direction:column;gap:12px">
+  <h2>Recent uploads</h2>
+  {% if log %}
+  <div class="tablewrap"><table>
+    <caption>Files received, newest first</caption>
+    <thead><tr><th>File</th><th>Source</th><th class="num">Rows</th><th>Uploaded (UTC)</th><th>Status</th></tr></thead>
+    <tbody>{% for e in log %}<tr><td>{{ e.file }}</td><td>{{ e.source }}</td><td class="num">{{ '{:,}'.format(e.rows) }}</td><td>{{ e.uploaded_at[:16].replace('T', ' ') }}</td><td>{{ e.status }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% else %}<p class="muted">No uploads yet.</p>{% endif %}
+</section>
+{% endblock %}

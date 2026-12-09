@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}Datore{% endblock %} · Datore</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Darker+Grotesque:wght@400;500;600;700&display=swap">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+{% block body %}
+<div class="shell">
+  <nav class="side" aria-label="Main">
+    <div class="brand">Datore<small>YOUR DATA DEPARTMENT</small></div>
+    {% if client %}
+    <div class="nav">
+      <a href="/" {% if nav == 'overview' %}aria-current="page"{% endif %}>Overview</a>
+      <a href="/upload" {% if nav == 'upload' %}aria-current="page"{% endif %}>Upload data</a>
+      <a href="/#health">Data health</a>
+      <a href="/ask" {% if nav == 'ask' %}aria-current="page"{% endif %}>Ask your data</a>
+    </div>
+    {% endif %}
+    {% if user and user.role == 'admin' %}
+    <div class="nav"><a href="/admin" {% if nav == 'admin' %}aria-current="page"{% endif %}>Datore admin</a></div>
+    {% endif %}
+    <div class="who">
+      {% if client %}<div style="font-weight:700">{{ client.name }}</div>{% endif %}
+      <div class="muted">{{ user.email }}</div>
+      <form method="post" action="/logout"><button class="btn quiet" type="submit">Sign out</button></form>
+    </div>
+  </nav>
+  <main class="main">
+    {% block main %}{% endblock %}
+  </main>
+</div>
+{% endblock %}
+</body>
+</html>

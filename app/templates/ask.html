@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Ask your data{% endblock %}
+{% block main %}
+<header style="display:flex;flex-direction:column;gap:8px">
+  <h1>Ask your data</h1>
+  <p class="lede">Answers come only from your organisation's checked data, and show the numbers behind them.</p>
+  {% if ai_mode == 'demo' %}<span class="badge info">Demo mode: answers come from fixed rules over your real figures, not AI</span>{% endif %}
+</header>
+
+<form method="post" action="/ask" style="display:flex;flex-direction:column;gap:12px">
+  <div class="field"><label for="question">Your question</label><textarea id="question" name="question" required maxlength="1000"></textarea></div>
+  <div class="row">
+    <button class="btn" type="submit">Ask</button>
+  </div>
+</form>
+<div style="display:flex;flex-direction:column;gap:8px">
+  <span class="muted" style="font-size:18px">Try asking</span>
+  <div class="chips">
+    {% for s in ['Why did agency spend jump?', 'Which contracts are over labour budget?', 'Which site has the highest absence?', 'What did the last upload fix?'] %}
+    <form method="post" action="/ask"><input type="hidden" name="question" value="{{ s }}"><button type="submit">{{ s }}</button></form>
+    {% endfor %}
+  </div>
+</div>
+
+{% for c in chats %}
+<div style="display:flex;flex-direction:column;gap:12px">
+  <div class="q">{{ c.question }}</div>
+  <article class="card a">
+    {% for para in c.answer.text.split('\n\n') %}<p>{{ para }}</p>{% endfor %}
+    {% if c.answer.table %}
+    <div class="tablewrap"><table>
+      <thead><tr>{% for col in c.answer.table.columns %}<th>{{ col.replace('_', ' ') }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for r in c.answer.table.rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    {% if c.answer.queries %}
+    <details><summary>Show how this was worked out ({{ c.answer.queries | length }} {{ 'query' if c.answer.queries | length == 1 else 'queries' }})</summary>
+      {% for q in c.answer.queries %}<pre>{{ q }}</pre>{% endfor %}
+    </details>
+    {% endif %}
+  </article>
+</div>
+{% endfor %}
+{% endblock %}

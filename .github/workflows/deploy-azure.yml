@@ -1,0 +1,41 @@
+name: Deploy app to Azure
+
+# On every push to main: run the app tests, then deploy to Azure App Service.
+# The deploy only runs once the repository variable AZURE_WEBAPP_NAME and the secret
+# AZURE_WEBAPP_PUBLISH_PROFILE are set (Settings > Secrets and variables > Actions).
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements-dev.txt
+      - name: App tests (sign in, client isolation, upload, pipeline, Ask)
+        run: python -m pytest -q
+
+  deploy:
+    needs: test
+    if: vars.AZURE_WEBAPP_NAME != ''
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+      - name: Package the app (code only, never data)
+        run: zip -r app.zip . -x '.git/*' 'data/*' '.venv/*' 'tests/*' '.github/*' '*.duckdb' '.env'
+      - name: Deploy to Azure App Service
+        uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: app.zip

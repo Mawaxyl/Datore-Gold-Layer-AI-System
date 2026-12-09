@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Sign in{% endblock %}
+{% block body %}
+<div class="login">
+  <section class="pitch">
+    <div class="brand" style="padding:0">Datore<small>YOUR DATA DEPARTMENT</small></div>
+    <h1>Your numbers, from one source of truth.</h1>
+    <p>Upload your exports, and we turn T&amp;A, People, Scheduling and Finance data into one trusted view of every contract.</p>
+    <p style="font-size:18px">Demo environment  |  Illustrative data only</p>
+  </section>
+  <section class="form">
+    <form method="post" action="/login">
+      <h2 style="font-size:40px">Sign in</h2>
+      <p class="muted">Use the account your Datore contact set up for your organisation.</p>
+      {% if error %}<div class="alert error" role="alert">{{ error }}</div>{% endif %}
+      <div class="field"><label for="email">Work email</label><input id="email" name="email" type="email" autocomplete="username" required value="{{ email or '' }}"></div>
+      <div class="field"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required></div>
+      <button class="btn" type="submit">Sign in</button>
+      <p class="muted" style="font-size:18px">No account yet? There is no public sign-up: your Datore contact adds your organisation and invites you.</p>
+    </form>
+  </section>
+</div>
+{% endblock %}

@@ -1,0 +1,178 @@
+"""The platform's own small database: clients, users and chat history (SQLite).
+
+Client DATA never lives here. Each client's data has its own folder and its own warehouse file,
+so one client's numbers can never appear in another client's screens.
+"""
+
+import hashlib
+import hmac
+import re
+import secrets
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from . import config
+
+SCHEMA = """
+create table if not exists clients (
+    client_id   text primary key,
+    name        text not null,
+    created_at  text not null
+);
+create table if not exists users (
+    email        text primary key,
+    name         text not null,
+    password     text not null,
+    role         text not null check (role in ('admin', 'client')),
+    client_id    text references clients(client_id),
+    created_at   text not null
+);
+create table if not exists chats (
+    id          integer primary key autoincrement,
+    client_id   text not null,
+    email       text not null,
+    question    text not null,
+    answer_json text not null,
+    created_at  text not null
+);
+"""
+
+
+def _db_path():
+    config.DATA_ROOT.mkdir(parents=True, exist_ok=True)
+    return config.DATA_ROOT / "platform.sqlite"
+
+
+@contextmanager
+def connect():
+    con = sqlite3.connect(_db_path())
+    con.row_factory = sqlite3.Row
+    try:
+        yield con
+        con.commit()
+    finally:
+        con.close()
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+# ---------- passwords (scrypt, from the standard library) ----------
+
+def hash_password(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=1)
+    return f"scrypt${salt.hex()}${digest.hex()}"
+
+
+def check_password(password: str, stored: str) -> bool:
+    try:
+        _, salt_hex, digest_hex = stored.split("$")
+        digest = hashlib.scrypt(password.encode(), salt=bytes.fromhex(salt_hex), n=2**14, r=8, p=1)
+        return hmac.compare_digest(digest.hex(), digest_hex)
+    except ValueError:
+        return False
+
+
+# ---------- set-up ----------
+
+def init():
+    with connect() as con:
+        con.executescript(SCHEMA)
+        if config.ADMIN_PASSWORD:
+            con.execute(
+                """insert into users (email, name, password, role, client_id, created_at)
+                   values (?, 'Datore admin', ?, 'admin', null, ?)
+                   on conflict(email) do update set password = excluded.password, role = 'admin'""",
+                (config.ADMIN_EMAIL, hash_password(config.ADMIN_PASSWORD), now()),
+            )
+
+
+# ---------- clients ----------
+
+def slugify(name: str) -> str:
+    slug = re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+    return slug[:40] or "client"
+
+
+def create_client(name: str) -> str:
+    name = name.strip()
+    if not name:
+        raise ValueError("Enter the client's name.")
+    base = slugify(name)
+    with connect() as con:
+        client_id, n = base, 2
+        while con.execute("select 1 from clients where client_id = ?", (client_id,)).fetchone():
+            client_id, n = f"{base}-{n}", n + 1
+        con.execute("insert into clients values (?, ?, ?)", (client_id, name, now()))
+    return client_id
+
+
+def list_clients():
+    with connect() as con:
+        return [dict(r) for r in con.execute("select * from clients order by name")]
+
+
+def get_client(client_id: str):
+    with connect() as con:
+        row = con.execute("select * from clients where client_id = ?", (client_id,)).fetchone()
+        return dict(row) if row else None
+
+
+# ---------- users ----------
+
+def add_client_user(client_id: str, email: str, name: str) -> str:
+    """Creates a client user and returns a one-time password for the admin to pass on."""
+    email = email.strip().lower()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email):
+        raise ValueError("Enter a valid email address.")
+    if not get_client(client_id):
+        raise ValueError("That client does not exist.")
+    temp_password = secrets.token_urlsafe(9)
+    with connect() as con:
+        if con.execute("select 1 from users where email = ?", (email,)).fetchone():
+            raise ValueError("A user with that email already exists.")
+        con.execute(
+            "insert into users values (?, ?, ?, 'client', ?, ?)",
+            (email, name.strip() or email, hash_password(temp_password), client_id, now()),
+        )
+    return temp_password
+
+
+def authenticate(email: str, password: str):
+    with connect() as con:
+        row = con.execute("select * from users where email = ?", (email.strip().lower(),)).fetchone()
+    if row and check_password(password, row["password"]):
+        return dict(row)
+    return None
+
+
+def get_user(email: str):
+    with connect() as con:
+        row = con.execute("select * from users where email = ?", (email,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_users():
+    with connect() as con:
+        return [dict(r) for r in con.execute(
+            "select email, name, role, client_id, created_at from users order by role, email")]
+
+
+# ---------- chat history ----------
+
+def save_chat(client_id, email, question, answer_json):
+    with connect() as con:
+        con.execute(
+            "insert into chats (client_id, email, question, answer_json, created_at) values (?, ?, ?, ?, ?)",
+            (client_id, email, question, answer_json, now()),
+        )
+
+
+def recent_chats(client_id, email, limit=5):
+    with connect() as con:
+        return [dict(r) for r in con.execute(
+            "select * from chats where client_id = ? and email = ? order by id desc limit ?",
+            (client_id, email, limit))]

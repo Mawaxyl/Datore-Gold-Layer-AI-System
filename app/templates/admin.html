@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% set nav = 'admin' %}
+{% block title %}Datore admin{% endblock %}
+{% block main %}
+<header style="display:flex;flex-direction:column;gap:8px">
+  <h1>Datore admin</h1>
+  <p class="lede">Set up clients and their users. Clients can't sign up themselves.</p>
+</header>
+{% if flash %}<div class="alert {{ flash.tone }}" role="status">{{ flash.text }}</div>{% endif %}
+
+<div class="grid4" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr))">
+  <form class="card" method="post" action="/admin/clients" style="display:flex;flex-direction:column;gap:14px">
+    <h2>1. Add a client</h2>
+    <div class="field"><label for="cname">Client name</label><input id="cname" name="name" type="text" required placeholder=""></div>
+    <button class="btn" type="submit">Add client</button>
+  </form>
+  <form class="card" method="post" action="/admin/users" style="display:flex;flex-direction:column;gap:14px">
+    <h2>2. Invite a user</h2>
+    <div class="field"><label for="cid">Client</label>
+      <select id="cid" name="client_id" required>{% for c in clients %}<option value="{{ c.client_id }}" {% if client and client.client_id == c.client_id %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div class="field"><label for="uemail">Their work email</label><input id="uemail" name="email" type="email" required></div>
+    <div class="field"><label for="uname">Their name</label><input id="uname" name="name" type="text"></div>
+    <button class="btn" type="submit" {% if not clients %}disabled{% endif %}>Create user</button>
+  </form>
+</div>
+
+<section style="display:flex;flex-direction:column;gap:12px">
+  <h2>Clients</h2>
+  {% if clients %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>Client</th><th>ID</th><th>Data</th><th></th></tr></thead>
+    <tbody>
+    {% for c in clients %}
+    <tr>
+      <td>{{ c.name }}</td><td>{{ c.client_id }}</td>
+      <td>
+        <form method="post" action="/admin/sample" style="display:inline"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn secondary" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">Load sample data</button></form>
+      </td>
+      <td><form method="post" action="/admin/view"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">View as client</button></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table></div>
+  <p class="muted" style="font-size:17px">"Load sample data" fills a client with the synthetic Northgate exports and runs the full pipeline. For demos only.</p>
+  {% else %}<p class="muted">No clients yet. Add the first one above.</p>{% endif %}
+</section>
+
+<section style="display:flex;flex-direction:column;gap:12px">
+  <h2>Users</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Client</th></tr></thead>
+    <tbody>{% for u in users %}<tr><td>{{ u.email }}</td><td>{{ u.name }}</td><td>{{ u.role }}</td><td>{{ u.client_id or '—' }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+</section>
+{% endblock %}
