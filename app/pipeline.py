@@ -1,8 +1,12 @@
-"""Uploads and the bronze -> silver -> gold run, one client at a time.
+"""Uploads, mapping and the bronze -> silver -> gold build, one client at a time.
 
-Each client gets its own folder:
-    DATA_ROOT/clients/<client_id>/raw/            the uploaded exports (bronze input)
-    DATA_ROOT/clients/<client_id>/warehouse.duckdb  bronze, silver and gold tables
+Each client has its own folder:
+    DATA_ROOT/clients/<client_id>/landing/       every uploaded file, exactly as it arrived (kept)
+    DATA_ROOT/clients/<client_id>/files.json     what each file is and how its columns map to the standard model
+    DATA_ROOT/clients/<client_id>/raw/           the standard files built from the mapped uploads
+    DATA_ROOT/clients/<client_id>/warehouse.duckdb   bronze, silver and gold tables
+
+Any CSV is accepted. Gold is built once the minimum datasets are mapped (see standard_model.MINIMUM).
 """
 
 import csv
@@ -13,63 +17,26 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
+import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config
+from . import config, mapping, normalise
+from .standard_model import DATASETS, MINIMUM, ORDER, STANDARD_FILES
 
-# Each export we accept: the file name the pipeline expects, the system it comes from,
-# and a column that only that export has (how we recognise a file whatever it is called).
-EXPORTS = {
-    "ta_clockings.csv": {
-        "source": "T&A", "marker": "payroll no",
-        "columns": ["Payroll No", "Employee Name", "Site", "Clock In", "Clock Out"],
-        "example": ["7", "JANE SMITH", "HPT-01", "03/11/2026 06:02", "03/11/2026 14:05"],
-        "notes": "One row per clocking. Payroll No is the number in the HR employee ID (EMP0007 -> 7). "
-                 "Dates as dd/mm/yyyy HH:MM. Clock Out may be blank (8 hours is assumed and flagged).",
-    },
-    "hr_employees.csv": {
-        "source": "People (HR)", "marker": "job_title",
-        "columns": ["employee_id", "full_name", "job_title", "base_site", "hourly_rate", "start_date", "status"],
-        "example": ["EMP0007", "Jane Smith", "Cleaning Operative", "HPT-01", "13.50", "2024-03-21", "Active"],
-        "notes": "One row per person. employee_id as EMP plus a number. hourly_rate in pounds (a £ sign is fine). "
-                 "Dates as yyyy-mm-dd.",
-    },
-    "hr_absence.csv": {
-        "source": "People (HR)", "marker": "absence_start",
-        "columns": ["employee_id", "absence_start", "absence_end", "reason"],
-        "example": ["EMP0007", "2026-11-18", "2026-11-21", "Sickness"],
-        "notes": "One row per absence spell, first and last day included. Dates as yyyy-mm-dd.",
-    },
-    "sched_shifts.csv": {
-        "source": "Scheduling", "marker": "shift_id",
-        "columns": ["shift_id", "site_code", "shift_date", "shift_name", "start_time", "end_time",
-                    "assigned_employee_id", "cover_type"],
-        "example": ["SH000001", "HPT-01", "2026-11-03", "Early", "06:00", "14:00", "EMP0007", "Direct"],
-        "notes": "One row per scheduled shift. cover_type is Direct, Agency or Unfilled. "
-                 "assigned_employee_id is blank for Agency and Unfilled.",
-    },
-    "fin_contracts.csv": {
-        "source": "Finance", "marker": "monthly_value_gbp",
-        "columns": ["contract_id", "client_name", "monthly_value_gbp", "monthly_labour_budget_gbp"],
-        "example": ["CON-001", "Harbour Point Estates", "58900", "50200"],
-        "notes": "One row per contract. client_name is your end client. Values are monthly, in pounds.",
-    },
-    "fin_sites.csv": {
-        "source": "Finance", "marker": "site_name",
-        "columns": ["site_code", "site_name", "contract_id"],
-        "example": ["HPT-01", "Harbour Point Tower", "CON-001"],
-        "notes": "One row per site, linking it to its contract. Site codes must match T&A and Scheduling.",
-    },
-    "fin_agency_invoices.csv": {
-        "source": "Finance", "marker": "invoice_no",
-        "columns": ["invoice_no", "site_code", "week_commencing", "hours", "amount_gbp"],
-        "example": ["AG-00001", "HPT-01", "2026-11-02", "16", "376.00"],
-        "notes": "One row per agency invoice line, per site per week. Dates as yyyy-mm-dd.",
-    },
-}
 SOURCES = ["T&A", "People (HR)", "Finance", "Scheduling"]   # Datore's approved order
+
+EXAMPLES = {   # one example row per standard file, for the optional example downloads
+    "clockings": ["7", "JANE SMITH", "HPT-01", "03/11/2026 06:02", "03/11/2026 14:05"],
+    "employees": ["EMP0007", "Jane Smith", "Cleaning Operative", "HPT-01", "13.50", "2024-03-21", "Active"],
+    "absence": ["EMP0007", "2026-11-18", "2026-11-21", "Sickness"],
+    "contracts": ["CON-001", "Harbour Point Estates", "58900", "50200"],
+    "sites": ["HPT-01", "Harbour Point Tower", "CON-001"],
+    "agency_invoices": ["AG-00001", "HPT-01", "2026-11-02", "16", "376.00"],
+    "shifts": ["SH000001", "HPT-01", "2026-11-03", "Early", "06:00", "14:00", "EMP0007", "Direct"],
+}
 
 _locks: dict[str, threading.Lock] = {}
 
@@ -80,6 +47,10 @@ def client_dir(client_id: str) -> Path:
     return config.DATA_ROOT / "clients" / client_id
 
 
+def landing_dir(client_id):
+    return client_dir(client_id) / "landing"
+
+
 def raw_dir(client_id):
     return client_dir(client_id) / "raw"
 
@@ -88,99 +59,137 @@ def warehouse_path(client_id):
     return client_dir(client_id) / "warehouse.duckdb"
 
 
-def _log_path(client_id):
-    return client_dir(client_id) / "uploads.json"
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def read_log(client_id):
-    p = _log_path(client_id)
+# ---------------- the file register ----------------
+
+def read_files(client_id) -> list[dict]:
+    p = client_dir(client_id) / "files.json"
     return json.loads(p.read_text()) if p.exists() else []
 
 
-def _write_log(client_id, entries):
-    _log_path(client_id).write_text(json.dumps(entries[-50:], indent=1))
+def _write_files(client_id, files):
+    client_dir(client_id).mkdir(parents=True, exist_ok=True)
+    (client_dir(client_id) / "files.json").write_text(json.dumps(files, indent=1))
 
 
-def _header(content: bytes):
+def get_file(client_id, file_id):
+    return next((f for f in read_files(client_id) if f["id"] == file_id), None)
+
+
+def _status(f):
+    if f["dataset"] == "ignore":
+        return "Ignored"
+    if not f["dataset"]:
+        return "Needs review"
+    if mapping.missing_required(f["dataset"], f["mapping"]):
+        return "Needs review"
+    return f.get("built_status") or "Ready"
+
+
+def _read_csv(content: bytes):
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
         text = content.decode("latin-1")
-    return [h.strip() for h in next(csv.reader(io.StringIO(text)), [])]
-
-
-def detect_export(content: bytes):
-    """Works out which export a CSV is from its header row. Returns the expected file name or None."""
-    cols = {h.lower() for h in _header(content)}
-    for name, spec in EXPORTS.items():
-        if spec["marker"] in cols:
-            return name
-    return None
-
-
-def missing_columns(export: str, content: bytes):
-    have = {h.lower() for h in _header(content)}
-    return [c for c in EXPORTS[export]["columns"] if c.lower() not in have]
-
-
-def template_csv(export: str) -> str:
-    spec = EXPORTS[export]
-    out = io.StringIO()
-    w = csv.writer(out)
-    w.writerow(spec["columns"])
-    w.writerow(spec["example"])
-    return out.getvalue()
+    reader = csv.reader(io.StringIO(text))
+    headers = [h.strip() for h in next(reader, [])]
+    rows = [r for r in reader if any(c.strip() for c in r)]
+    return headers, rows
 
 
 def save_upload(client_id: str, filename: str, content: bytes) -> dict:
+    """Keeps any CSV as it arrived and suggests how it maps onto the standard model."""
     if not filename.lower().endswith(".csv"):
-        return {"file": filename, "ok": False, "message": "Only CSV files for now."}
+        return {"file": filename, "ok": False, "message": "Only CSV files for now. In Excel: File, Save As, CSV."}
     if len(content) > config.MAX_UPLOAD_BYTES:
         return {"file": filename, "ok": False, "message": "File is over 50 MB."}
-    export = detect_export(content)
-    if not export:
-        return {"file": filename, "ok": False,
-                "message": "We could not tell which system this file came from. Use one of the templates below."}
-    missing = missing_columns(export, content)
-    if missing:
-        return {"file": filename, "ok": False,
-                "message": f"Looks like {EXPORTS[export]['source']} ({export}) but is missing columns: "
-                           + ", ".join(missing) + ". Check it against the template."}
-    rows = max(content.count(b"\n") - 1, 0)
-    raw_dir(client_id).mkdir(parents=True, exist_ok=True)
-    # Never trust the uploaded name: the file is saved under the name the pipeline expects.
-    (raw_dir(client_id) / export).write_bytes(content)
-    entry = {"file": filename, "export": export, "source": EXPORTS[export]["source"], "rows": rows,
-             "uploaded_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "status": "Received"}
-    log = read_log(client_id)
-    log.append(entry)
-    _write_log(client_id, log)
-    return {**entry, "ok": True, "message": f"Recognised as {EXPORTS[export]['source']} ({export})"}
+    headers, rows = _read_csv(content)
+    if not headers or not any(headers):
+        return {"file": filename, "ok": False, "message": "The file looks empty."}
+    file_id = uuid.uuid4().hex[:12]
+    landing_dir(client_id).mkdir(parents=True, exist_ok=True)
+    (landing_dir(client_id) / f"{file_id}.csv").write_bytes(content)    # never the uploaded name
+    s = mapping.suggest(filename, headers, rows)
+    entry = {"id": file_id, "filename": filename[:120], "uploaded_at": _now(), "rows": len(rows),
+             "headers": headers, "formats": mapping.describe_columns(headers, rows),
+             "dataset": s["dataset"], "mapping": s["mapping"], "method": s["method"], "built_status": None}
+    files = read_files(client_id)
+    files.append(entry)
+    _write_files(client_id, files)
+    st = _status(entry)
+    label = DATASETS[s["dataset"]]["label"] if s["dataset"] else "not recognised yet"
+    if st == "Ready":
+        msg = f"Recognised as {label}."
+    elif s["dataset"]:
+        missing = ", ".join(DATASETS[s["dataset"]]["fields"][f]["label"] for f in s["missing"])
+        msg = f"Looks like {label}, but we could not find: {missing}. Review the mapping."
+    else:
+        msg = "We could not tell what this file is. Review it and choose what it holds."
+    return {"file": filename, "ok": True, "id": file_id, "status": st, "message": msg}
 
 
-def source_status(client_id: str):
-    """For each system: which of its exports we have, and when they arrived."""
-    have = {p.name: p.stat().st_mtime for p in raw_dir(client_id).glob("*.csv")} if raw_dir(client_id).exists() else {}
+def set_mapping(client_id, file_id, dataset, field_map: dict):
+    files = read_files(client_id)
+    for f in files:
+        if f["id"] == file_id:
+            if dataset not in DATASETS and dataset != "ignore":
+                dataset = None
+            f["dataset"] = dataset
+            f["mapping"] = {} if dataset in (None, "ignore") else {
+                k: v for k, v in field_map.items() if k in DATASETS[dataset]["fields"] and v in f["headers"]}
+            f["method"] = "person"
+            f["built_status"] = None
+    _write_files(client_id, files)
+
+
+def remove_file(client_id, file_id):
+    files = [f for f in read_files(client_id) if f["id"] != file_id]
+    (landing_dir(client_id) / f"{file_id}.csv").unlink(missing_ok=True)
+    _write_files(client_id, files)
+
+
+def files_view(client_id):
     out = []
-    for source in SOURCES:
-        files = [f for f, s in EXPORTS.items() if s["source"] == source]
-        got = [f for f in files if f in have]
-        latest = max((have[f] for f in got), default=None)
-        out.append({
-            "source": source,
-            "exports": [{"name": f, "columns": EXPORTS[f]["columns"], "notes": EXPORTS[f]["notes"],
-                         "have": f in have} for f in files],
-            "files": files,
-            "missing": [f for f in files if f not in have],
-            "complete": len(got) == len(files),
-            "updated": datetime.fromtimestamp(latest, timezone.utc).strftime("%d %b %Y") if latest else None,
-        })
+    for f in reversed(read_files(client_id)):
+        out.append({**f, "status": _status(f),
+                    "dataset_label": DATASETS[f["dataset"]]["label"] if f["dataset"] in DATASETS else
+                    ("Ignored" if f["dataset"] == "ignore" else "Not recognised"),
+                    "missing_labels": [DATASETS[f["dataset"]]["fields"][m]["label"]
+                                       for m in mapping.missing_required(f["dataset"], f["mapping"])]
+                    if f["dataset"] in DATASETS else []})
     return out
 
 
-def ready_to_build(client_id):
-    return all(s["complete"] for s in source_status(client_id))
+def dataset_status(client_id):
+    """Per standard dataset: is a ready file there, and is it one gold needs."""
+    ready = {}
+    for f in read_files(client_id):
+        if _status(f) not in ("Needs review", "Ignored"):
+            ready.setdefault(f["dataset"], []).append(f)
+    out = []
+    for ds in ORDER:
+        spec = DATASETS[ds]
+        out.append({"dataset": ds, "label": spec["label"], "source": spec["source"], "unlocks": spec["unlocks"],
+                    "required": ds in MINIMUM, "files": len(ready.get(ds, [])), "have": ds in ready})
+    return out
 
+
+def missing_minimum(client_id):
+    return [d["label"] for d in dataset_status(client_id) if d["required"] and not d["have"]]
+
+
+def needs_review(client_id):
+    return [f for f in read_files(client_id) if _status(f) == "Needs review"]
+
+
+def ready_to_build(client_id):
+    return not missing_minimum(client_id)
+
+
+# ---------------- building gold ----------------
 
 def _dbt_executable():
     candidate = Path(sys.executable).parent / ("dbt.exe" if os.name == "nt" else "dbt")
@@ -196,15 +205,55 @@ def _profiles_dir() -> Path:
     return d
 
 
+def _write_standard_files(client_id):
+    """Applies every ready file's mapping and writes one standard file per dataset (empty if none sent)."""
+    rdir = raw_dir(client_id)
+    if rdir.exists():
+        shutil.rmtree(rdir)
+    rdir.mkdir(parents=True)
+    report = []
+    files = read_files(client_id)
+    by_ds = {}
+    for f in files:
+        if _status(f) not in ("Needs review", "Ignored"):
+            by_ds.setdefault(f["dataset"], []).append(f)
+    for ds in STANDARD_FILES:
+        rows, skipped, total = [], 0, 0
+        for f in by_ds.get(ds, []):
+            content = (landing_dir(client_id) / f"{f['id']}.csv").read_bytes()
+            got, bad = normalise.standard_rows(ds, f["mapping"], content)
+            rows += got
+            skipped += bad
+            total += len(got) + bad
+            f["skipped_rows"] = bad
+        normalise.write_standard_file(rdir / STANDARD_FILES[ds][0], ds, rows)
+        if total:
+            src = DATASETS[ds]["source"]
+            prev = next((r for r in report if r[0] == src), None)
+            if prev:
+                prev[2] += skipped
+                prev[3] += total
+            else:
+                report.append([src, "Rows we could not read (bad dates or amounts)", skipped, total])
+    with open(rdir / "_load_report.csv", "w", newline="") as fh:
+        w = csv.writer(fh)
+        w.writerow(["source_system", "check_name", "issue_count", "total_records"])
+        w.writerows(report)
+    _write_files(client_id, files)
+
+
 def build(client_id: str) -> dict:
-    """Runs bronze -> silver -> gold and the data tests for one client.
+    """Maps the uploads to the standard model, then runs bronze -> silver -> gold and every data test.
 
     Builds into a new file and only swaps it in when every test passes, so screens never
     show half-built or failed data.
     """
+    if not ready_to_build(client_id):
+        return {"ok": False, "summary": "", "errors": ["Still needed: " + ", ".join(missing_minimum(client_id))]}
     lock = _locks.setdefault(client_id, threading.Lock())
     with lock:
         cdir = client_dir(client_id)
+        _write_standard_files(client_id)
         tmp = cdir / "warehouse.building.duckdb"
         tmp.unlink(missing_ok=True)
         env = {**os.environ, "DATORE_WAREHOUSE": str(tmp), "DBT_LOG_PATH": str(cdir / "dbt-logs"),
@@ -214,33 +263,45 @@ def build(client_id: str) -> dict:
                "--target-path", str(cdir / "dbt-target")]
         proc = subprocess.run(cmd, cwd=config.DBT_DIR, env=env, capture_output=True, text=True, timeout=600)
         ok = proc.returncode == 0
-        tests = re.search(r"PASS=(\d+).*?ERROR=(\d+).*?TOTAL=(\d+)", proc.stdout)
-        summary = (f"all {tests.group(3)} data checks passed" if ok and tests
-                   else f"{tests.group(2)} of {tests.group(3)} checks failed" if tests else "")
+        tests = re.search(r"PASS=(\d+) WARN=(\d+) ERROR=(\d+).*?TOTAL=(\d+)", proc.stdout)
+        summary = ""
+        if tests:
+            passed, warned, failed, total = (int(x) for x in tests.groups())
+            summary = (f"all {total} data checks passed" if ok and not warned
+                       else f"{total - warned} of {total} data checks passed, {warned} to look at (unusual margins)"
+                       if ok else f"{failed} of {total} checks failed")
         if ok:
             os.replace(tmp, warehouse_path(client_id))
         else:
             tmp.unlink(missing_ok=True)
-        log = read_log(client_id)
-        for e in log:
-            if e.get("status") == "Received":
-                e["status"] = "In your overview" if ok else "Failed checks"
-        _write_log(client_id, log)
+        files = read_files(client_id)
+        for f in files:
+            if _status({**f, "built_status": None}) == "Ready":
+                bad = f.get("skipped_rows") or 0
+                f["built_status"] = ("In your overview" + (f" ({bad:,} unreadable rows skipped)" if bad else "")
+                                     if ok else "Failed checks")
+        _write_files(client_id, files)
         errors = [re.sub(r"^\S*\d\d:\d\d:\d\d\s+", "", l.strip()) for l in proc.stdout.splitlines()
                   if "ERROR" in l or "FAIL " in l][:8]
         return {"ok": ok, "summary": summary, "errors": errors}
 
 
+def example_csv(dataset: str) -> str:
+    out = io.StringIO()
+    w = csv.writer(out)
+    w.writerow(STANDARD_FILES[dataset][1])
+    w.writerow(EXAMPLES[dataset])
+    return out.getvalue()
+
+
 def load_sample_data(client_id: str) -> dict:
-    """Fills a client with the synthetic Northgate exports and builds it. For demos only."""
+    """Fills a demo client with the synthetic Northgate exports, through the normal upload path, and builds it."""
     sys.path.insert(0, str(config.REPO_ROOT / "data_gen"))
     import generate  # noqa: E402  (data_gen/generate.py)
-    generate.main(raw_dir(client_id), seed=42)
-    log = read_log(client_id)
-    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
-    for name, spec in EXPORTS.items():
-        rows = max(sum(1 for _ in open(raw_dir(client_id) / name, encoding="utf-8")) - 1, 0)
-        log.append({"file": name, "export": name, "source": spec["source"], "rows": rows,
-                    "uploaded_at": stamp, "status": "Received"})
-    _write_log(client_id, log)
+    for f in read_files(client_id):
+        remove_file(client_id, f["id"])
+    with tempfile.TemporaryDirectory() as tmp:
+        generate.main(Path(tmp), seed=42)
+        for p in sorted(Path(tmp).glob("[!_]*.csv")):
+            save_upload(client_id, p.name, p.read_bytes())
     return build(client_id)

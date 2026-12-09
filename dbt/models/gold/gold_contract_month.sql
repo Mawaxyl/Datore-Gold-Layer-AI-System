@@ -1,7 +1,10 @@
 -- The standard Datore contract view: revenue, labour and margin per contract per month.
 -- Same columns for every client. Definitions live in the metric_definitions seed.
 with months as (
-    select distinct client_id, date_trunc('month', shift_date) as month from {{ ref('silver_shifts') }}
+    -- every month with work recorded, from T&A or Scheduling, whichever the client has sent
+    select distinct client_id, date_trunc('month', work_date) as month from {{ ref('silver_clockings') }}
+    union
+    select distinct client_id, date_trunc('month', shift_date) from {{ ref('silver_shifts') }}
 ),
 direct as (
     select c.client_id, s.contract_id, date_trunc('month', c.work_date) as month,
@@ -40,6 +43,6 @@ select
     round(agency_labour_gbp, 2)                                              as agency_labour_gbp,
     round(direct_labour_gbp + agency_labour_gbp, 2)                          as total_labour_gbp,
     round(labour_budget_gbp - (direct_labour_gbp + agency_labour_gbp), 2)    as budget_variance_gbp,
-    round(100 * (revenue_gbp - direct_labour_gbp - agency_labour_gbp) / revenue_gbp, 1) as labour_margin_pct,
+    round(100 * (revenue_gbp - direct_labour_gbp - agency_labour_gbp) / nullif(revenue_gbp, 0), 1) as labour_margin_pct,
     round(100 * agency_hours / nullif(direct_hours + agency_hours, 0), 1)    as agency_hours_pct
 from base

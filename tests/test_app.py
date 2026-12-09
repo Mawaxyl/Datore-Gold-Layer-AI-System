@@ -66,22 +66,16 @@ def test_ask_demo_answers_from_real_figures(client):
     assert "Show how this was worked out" in page
 
 
-def test_upload_recognises_files_and_rejects_others(client):
+def test_upload_accepts_any_csv_and_flags_what_it_cannot_use(client):
     pw, _ = test_admin_sets_up_two_clients_and_users.passwords
     c = TestClient(client.app)
     login(c, "ops@northgate.example", pw)
-    good = b"invoice_no,site_code,week_commencing,hours,amount_gbp\nAG-1,HPT-01,2026-11-02,8,188.00\n"
-    page = c.post("/upload", files=[("files", ("agency.csv", good, "text/csv")),
-                                    ("files", ("notes.txt", b"hello", "text/plain")),
-                                    ("files", ("mystery.csv", b"a,b\n1,2\n", "text/csv"))]).text
-    assert "Recognised as Finance" in page
+    userlist = b"User ID,Email,Last Login\n101,a@x.example,2026-12-01\n"
+    page = c.post("/upload", files=[("files", ("db_userlist_2026-12-08.csv", userlist, "text/csv")),
+                                    ("files", ("notes.txt", b"hello", "text/plain"))]).text
     assert "Only CSV files" in page
-    assert "could not tell which system" in page
-    broken = b"invoice_no,site_code\nAG-1,HPT-01\n"
-    page = c.post("/upload", files=[("files", ("broken.csv", broken, "text/csv"))]).text
-    assert "missing columns: week_commencing, hours, amount_gbp" in page
-    t = c.get("/templates/hr_absence.csv")
-    assert t.status_code == 200 and t.text.startswith("employee_id,absence_start,absence_end,reason")
+    assert "Needs review" in page and "Hourly pay rate" in page        # kept, with what it lacks named
+    assert c.get("/examples/absence").text.startswith("employee_id,absence_start,absence_end,reason")
 
 
 def test_sql_guard():
@@ -106,9 +100,9 @@ def test_upload_all_seven_files_builds_the_overview(client, tmp_path):
     login(c, "admin@test.local", "admin-pass-123")
     c.post("/admin/clients", data={"name": "Upload Test Ltd"})
     c.post("/admin/view", data={"client_id": "upload-test-ltd"})
-    files = [("files", (p.name.upper(), p.read_bytes(), "text/csv")) for p in sorted(tmp_path.glob("*.csv"))]
+    files = [("files", (p.name.upper(), p.read_bytes(), "text/csv")) for p in sorted(tmp_path.glob("[!_]*.csv"))]
     page = c.post("/upload", files=files).text
-    assert "Your overview is up to date" in page and "all 39 data checks passed" in page
+    assert "Your overview is up to date" in page and re.search(r"all \d+ data checks passed", page)
     assert "Harbour Point" in c.get("/").text
 
 
@@ -181,3 +175,70 @@ def test_old_database_marks_northgate_as_demo(tmp_path, monkeypatch):
     store.init()
     assert store.get_client("northgate-facilities")["is_demo"] == 1
     assert store.get_client("real-co")["is_demo"] == 0
+
+
+MESSY = {
+    "Staff_Export.csv": "Staff No,Name,Role,Location,Pay Rate,Joined\n"
+                        "A1001,Pat Lee,Cleaner,SITE 01,£13.50,03/02/2024\n"
+                        "A1002,Sam Roe,Supervisor,site-02,£15.10,15/09/2023\n"
+                        "A1003,Kim Day,Cleaner,SITE-01,£12.90,01/06/2025\n",
+    "timesheet_nov.csv": "Employee Number,Date,Time In,Time Out,Site\n"
+                         "A1001,03/11/2026,06:00,14:00,SITE-01\n"
+                         "A1002,03/11/2026,22:00,06:00,Site 02\n"
+                         "A1003,04/11/2026,07:00,,site01\n"
+                         "A1001,not a date,06:00,14:00,SITE-01\n",
+    "locations.csv": "Location Code,Building Name,Contract\nSITE-01,North Tower,C-9\nSITE-02,South Hall,C-9\n",
+    "contracts.csv": "Contract,Customer,Monthly Fee,Labour Budget\nC-9,Acme Offices,\"£12,000.00\",\"£9,000\"\n",
+}
+
+
+def test_real_style_messy_files_map_and_build(client):
+    """Different column names and formats, no Scheduling, absence or agency files: still builds gold."""
+    c = TestClient(client.app)
+    login(c, "admin@test.local", "admin-pass-123")
+    c.post("/admin/clients", data={"name": "Messy Real Co"})
+    c.post("/admin/view", data={"client_id": "messy-real-co"})
+    files = [("files", (n, body.encode(), "text/csv")) for n, body in MESSY.items()]
+    page = c.post("/upload", files=files).text
+    assert page.count(": Recognised as") == 4, page
+    assert "Your overview is up to date" in page
+    from app import gold
+    rows = gold.records("messy-real-co", "select * from gold.gold_contract_month")
+    assert len(rows) == 1 and rows[0]["client_name"] == "Acme Offices" and rows[0]["revenue_gbp"] == 12000
+    # Pat 8h x 13.50 + Sam 8h overnight x 15.10 + Kim no clock-out, 8h assumed x 12.90
+    assert round(rows[0]["direct_labour_gbp"], 2) == round(8 * 13.5 + 8 * 15.1 + 8 * 12.9, 2)
+    health = {(h["source_system"], h["check_name"]): h["issue_count"]
+              for h in gold.records("messy-real-co", "select * from gold.gold_data_health")}
+    assert health[("T&A", "Rows we could not read (bad dates or amounts)")] == 1
+    health = {k[1]: v for k, v in health.items()}
+    assert health["Missing clock-out (8 hours assumed)"] == 1
+    assert health["Clockings at sites not in the site list"] == 0
+
+
+def test_person_can_fix_a_mapping(client):
+    c = TestClient(client.app)
+    login(c, "admin@test.local", "admin-pass-123")
+    c.post("/admin/view", data={"client_id": "messy-real-co"})
+    odd = b"Ref,Hrs Rate,Who\nA1001,14.00,Pat\n"
+    c.post("/upload", files=[("files", ("odd.csv", odd, "text/csv"))])
+    from app import pipeline
+    f = next(f for f in pipeline.read_files("messy-real-co") if f["filename"] == "odd.csv")
+    page = c.get(f"/files/{f['id']}?dataset=employees").text
+    assert "Hourly pay rate" in page and "Hrs Rate" in page
+    c.post(f"/files/{f['id']}", data={"dataset": "employees", "field:employee_id": "Ref", "field:hourly_rate": "Hrs Rate"})
+    f = pipeline.get_file("messy-real-co", f["id"])
+    assert f["dataset"] == "employees" and f["mapping"] == {"employee_id": "Ref", "hourly_rate": "Hrs Rate"}
+    assert pipeline.files_view("messy-real-co")[0]["status"] == "Ready"
+
+
+def test_converter_reads_common_formats_and_refuses_nonsense():
+    from app import normalise as n
+    assert n.parse_date("03/11/2026").isoformat() == "2026-11-03"
+    assert n.parse_date("2026-11-03").isoformat() == "2026-11-03"
+    assert n.parse_date("3 Nov 2026").isoformat() == "2026-11-03"
+    assert n.parse_datetime("2026-11-03T06:05:00").hour == 6
+    assert n.parse_money("£1,234.50") == 1234.5 and n.parse_money("(250.00)") == -250
+    assert n.cover_type("Agency staff", "") == "Agency" and n.cover_type("", "EMP1") == "Direct"
+    rows, skipped = n.standard_rows("employees", {"employee_id": "id", "hourly_rate": "rate"},
+                                    b"id,rate\nE1,13.50\nE2,\"15,10\"\nE3,\n")
+    assert [r[0] for r in rows] == ["E1"] and skipped == 2     # 1,510 an hour and a blank are refused

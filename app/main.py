@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import agent, charts, config, gold, pipeline, store
+from . import agent, charts, config, gold, mapping, pipeline, store
+from .standard_model import DATASETS, ORDER
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Datore gold demo", docs_url=None, redoc_url=None)
@@ -191,8 +192,14 @@ def upload_form(request: Request):
         return RedirectResponse("/admin", status_code=303)
     cid = client["client_id"]
     return page(request, "upload.html", user, client, nav="upload",
-                sources=pipeline.source_status(cid), log=list(reversed(pipeline.read_log(cid)))[:12],
+                datasets=pipeline.dataset_status(cid), files=pipeline.files_view(cid),
+                missing=pipeline.missing_minimum(cid), review=len(pipeline.needs_review(cid)),
                 results=request.session.pop("upload_results", None), build=request.session.pop("build", None))
+
+
+def _build_into_session(request, cid):
+    b = pipeline.build(cid)
+    request.session["build"] = {"ok": b["ok"], "summary": b["summary"], "errors": b["errors"]}
 
 
 @app.post("/upload")
@@ -204,23 +211,70 @@ async def upload(request: Request, files: list[UploadFile] = File(...)):
     results = []
     for f in files[:10]:
         content = await f.read(config.MAX_UPLOAD_BYTES + 1)
-        results.append({k: v for k, v in pipeline.save_upload(cid, f.filename or "file", content).items()
-                        if k in ("file", "ok", "message")})
+        r = pipeline.save_upload(cid, f.filename or "file", content)
+        results.append({k: r.get(k) for k in ("file", "ok", "message", "status", "id")})
     request.session["upload_results"] = results
-    if any(r["ok"] for r in results) and pipeline.ready_to_build(cid):
-        build = pipeline.build(cid)
-        request.session["build"] = {"ok": build["ok"], "summary": build["summary"], "errors": build["errors"]}
+    # Build straight away when everything uploaded was understood and the minimum is there.
+    if any(r["ok"] for r in results) and pipeline.ready_to_build(cid) and not pipeline.needs_review(cid):
+        _build_into_session(request, cid)
     return RedirectResponse("/upload", status_code=303)
 
 
-@app.get("/templates/{export}")
-def download_template(request: Request, export: str):
+@app.post("/build")
+def build_now(request: Request):
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    _build_into_session(request, client["client_id"])
+    return RedirectResponse("/upload", status_code=303)
+
+
+@app.get("/files/{file_id}", response_class=HTMLResponse)
+def review_file(request: Request, file_id: str):
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    f = pipeline.get_file(client["client_id"], file_id)
+    if not f:
+        return RedirectResponse("/upload", status_code=303)
+    chosen = request.query_params.get("dataset") or f["dataset"]
+    if chosen and chosen not in DATASETS and chosen != "ignore":
+        chosen = None
+    proposal = f["mapping"] if chosen == f["dataset"] else (
+        mapping.map_to_dataset(chosen, f["headers"]) if chosen in DATASETS else {})
+    return page(request, "mapping.html", user, client, nav="upload", file=f, chosen=chosen,
+                proposal=proposal, datasets=DATASETS, order=ORDER)
+
+
+@app.post("/files/{file_id}")
+async def save_review(request: Request, file_id: str):
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    form = await request.form()
+    dataset = form.get("dataset") or None
+    fields = {k[6:]: v for k, v in form.items() if k.startswith("field:") and v}
+    pipeline.set_mapping(client["client_id"], file_id, dataset, fields)
+    return RedirectResponse("/upload", status_code=303)
+
+
+@app.post("/files/{file_id}/remove")
+def remove_upload(request: Request, file_id: str):
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    pipeline.remove_file(client["client_id"], file_id)
+    return RedirectResponse("/upload", status_code=303)
+
+
+@app.get("/examples/{dataset}")
+def download_example(request: Request, dataset: str):
     if not current_user(request):
         return login_redirect()
-    if export not in pipeline.EXPORTS:
-        return PlainTextResponse("Unknown template", status_code=404)
-    return PlainTextResponse(pipeline.template_csv(export), media_type="text/csv",
-                             headers={"Content-Disposition": f'attachment; filename="{export}"'})
+    if dataset not in DATASETS:
+        return PlainTextResponse("Unknown example", status_code=404)
+    return PlainTextResponse(pipeline.example_csv(dataset), media_type="text/csv",
+                             headers={"Content-Disposition": f'attachment; filename="example_{dataset}.csv"'})
 
 
 @app.get("/ask", response_class=HTMLResponse)

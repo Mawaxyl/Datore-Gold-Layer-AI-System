@@ -68,3 +68,4 @@ pre{background:var(--navy);color:var(--light);padding:14px;border-radius:10px;ov
 .empty{display:flex;flex-direction:column;gap:12px;align-items:flex-start}
 @media (max-width:700px){.main{padding:24px}.login .pitch,.login .form{padding:32px}h1{font-size:40px}}
 .chart{margin:4px 0 0;padding:16px;background:#fff;border:1px solid var(--border);border-radius:12px}
+.visually-hidden{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}

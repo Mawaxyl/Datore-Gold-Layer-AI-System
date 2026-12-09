@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Review mapping{% endblock %}
+{% block main %}
+<header style="display:flex;flex-direction:column;gap:8px">
+  <a href="/upload" style="font-size:18px">Back to Upload data</a>
+  <h1>Review: {{ file.filename }}</h1>
+  <p class="lede">Tell us what this file holds and which of its columns we should use. Your file itself is never changed.</p>
+</header>
+
+<form method="get" action="/files/{{ file.id }}" class="card" style="display:flex;flex-direction:column;gap:12px">
+  <div class="field"><label for="dataset">This file holds</label>
+    <select id="dataset" name="dataset" onchange="this.form.submit()">
+      <option value="" {% if not chosen %}selected{% endif %}>Choose…</option>
+      {% for ds in order %}<option value="{{ ds }}" {% if chosen == ds %}selected{% endif %}>{{ datasets[ds].label }}</option>{% endfor %}
+      <option value="ignore" {% if chosen == 'ignore' %}selected{% endif %}>Something else: ignore this file</option>
+    </select></div>
+  <noscript><button class="btn secondary" type="submit">Show its fields</button></noscript>
+</form>
+
+<form method="post" action="/files/{{ file.id }}" style="display:flex;flex-direction:column;gap:16px">
+  <input type="hidden" name="dataset" value="{{ chosen or '' }}">
+  {% if chosen and chosen != 'ignore' %}
+  <div class="tablewrap"><table>
+    <thead><tr><th>Standard field</th><th>Column in your file</th><th>Its format</th></tr></thead>
+    <tbody>{% for f, spec in datasets[chosen].fields.items() %}
+      <tr><td>{{ spec.label }}{% if spec.required %} <span class="badge warning" style="font-size:13px">Required</span>{% endif %}</td>
+      <td style="min-width:240px"><label class="visually-hidden" for="f-{{ f }}">{{ spec.label }}</label>
+        <select id="f-{{ f }}" name="field:{{ f }}">
+          <option value="">Not in this file</option>
+          {% for h in file.headers %}<option value="{{ h }}" {% if proposal.get(f) == h %}selected{% endif %}>{{ h }}</option>{% endfor %}
+        </select></td>
+      <td class="muted" style="font-size:16px">{{ file.formats.get(proposal.get(f), '') if proposal.get(f) else '' }}</td></tr>
+    {% endfor %}</tbody>
+  </table></div>
+  <p class="muted" style="font-size:17px">Required fields are needed to use this file. Dates and amounts can be in any common UK or ISO format; a £ sign is fine.</p>
+  {% endif %}
+  <div class="row"><button class="btn" type="submit" {% if not chosen %}disabled style="opacity:.45"{% endif %}>Save</button><a class="btn secondary" href="/upload">Cancel</a></div>
+</form>
+
+<section style="display:flex;flex-direction:column;gap:8px">
+  <h2>Columns in this file</h2>
+  <p class="muted" style="font-size:17px">{{ file.rows | default(0) }} rows. {% for h in file.headers %}<strong>{{ h }}</strong> ({{ file.formats.get(h, '') }}){{ ', ' if not loop.last }}{% endfor %}</p>
+</section>
+{% endblock %}

@@ -73,7 +73,10 @@ Every row carries `client_id`, so going multi-client later means loading more cl
 ```
 app/main.py       pages and routes: sign in, Datore admin, Overview, Upload data, Ask your data
 app/store.py      the platform's own small database: clients, users, chat history (SQLite)
-app/pipeline.py   uploads: recognises each CSV, saves it in that client's folder, runs dbt for that client
+app/standard_model.py  the standard Datore model: datasets, fields, what gold needs (see docs/STANDARD_MODEL.md)
+app/mapping.py    works out what each uploaded file is and maps its columns (names first, then AI on column names only)
+app/normalise.py  converts mapped files: dates, times past midnight, £ amounts, cover types
+app/pipeline.py   uploads: keeps any CSV as it arrived, mapping review, builds gold for that client
 app/gold.py       read-only queries on a client's gold tables, with the SQL guard rails
 app/agent.py      "Ask your data": the AI's two tools, Claude / Azure OpenAI providers, and demo mode
 app/templates/    the screens (Datore Design System colours and type)

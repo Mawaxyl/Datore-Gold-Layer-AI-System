@@ -1,20 +1,33 @@
--- What the silver layer found and fixed. Feeds the client's data health score.
-select '{{ var("client_id") }}' as client_id, 'T&A' as source_system, 'Duplicate export rows removed' as check_name,
-       (select count(*) from {{ ref('bronze_ta_clockings') }}) - (select count(*) from {{ ref('silver_clockings') }}) as issue_count,
-       (select count(*) from {{ ref('bronze_ta_clockings') }}) as total_records
-union all
-select '{{ var("client_id") }}', 'T&A', 'Missing clock-out (8 hours assumed)',
-       count(*) filter (where is_missing_clock_out), count(*) from {{ ref('silver_clockings') }}
-union all
-select '{{ var("client_id") }}', 'T&A', 'Clockings not matched to an HR employee',
-       count(*) filter (where is_unmatched_employee), count(*) from {{ ref('silver_clockings') }}
-union all
-select '{{ var("client_id") }}', 'T&A', 'Site code needed fixing',
-       count(*) filter (where upper(trim(site)) not in (select site_code from {{ ref('silver_sites') }})), count(*)
-from {{ ref('bronze_ta_clockings') }}
-union all
-select '{{ var("client_id") }}', 'People (HR)', 'Hourly rate stored as text with £',
-       count(*) filter (where hourly_rate like '£%'), count(*) from {{ ref('bronze_hr_employees') }}
-union all
-select '{{ var("client_id") }}', 'Scheduling', 'Shifts left unfilled',
-       count(*) filter (where cover_type = 'Unfilled'), count(*) from {{ ref('silver_shifts') }}
+-- What the cleaning found and fixed. Feeds the client's data health score.
+-- Checks on an empty dataset are left out, so a client who has not sent that system yet is not marked down.
+with checks as (
+    select 'T&A' as source_system, 'Duplicate export rows removed' as check_name,
+           (select count(*) from {{ ref('bronze_ta_clockings') }}) - (select count(*) from {{ ref('silver_clockings') }}) as issue_count,
+           (select count(*) from {{ ref('bronze_ta_clockings') }}) as total_records
+    union all
+    select 'T&A', 'Missing clock-out (8 hours assumed)', count(*) filter (where is_missing_clock_out), count(*)
+    from {{ ref('silver_clockings') }}
+    union all
+    select 'T&A', 'Clockings not matched to an employee', count(*) filter (where is_unmatched_employee), count(*)
+    from {{ ref('silver_clockings') }}
+    union all
+    select 'T&A', 'Clockings at sites not in the site list', count(*) filter (where is_unknown_site), count(*)
+    from {{ ref('silver_clockings') }}
+    union all
+    select 'T&A', 'Site written differently, matched to the site list',
+           count(*) filter (where site_code is not null and upper(trim(site_raw)) <> site_code), count(*)
+    from {{ ref('silver_clockings') }}
+    union all
+    select 'People (HR)', 'Employees without a known home site', count(*) filter (where home_site_code is null), count(*)
+    from {{ ref('silver_employees') }}
+    union all
+    select 'Scheduling', 'Shifts left unfilled', count(*) filter (where cover_type = 'Unfilled'), count(*)
+    from {{ ref('silver_shifts') }}
+    union all
+    select 'Finance', 'Agency invoices for sites not in the site list', count(*) filter (where site_code is null), count(*)
+    from {{ ref('silver_agency_invoices') }}
+    union all
+    select source_system, check_name, cast(issue_count as bigint), cast(total_records as bigint)
+    from {{ ref('bronze_load_report') }}
+)
+select '{{ var("client_id") }}' as client_id, * from checks where total_records > 0

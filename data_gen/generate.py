@@ -223,6 +223,10 @@ def main(out_dir: Path, seed: int):
             inv += 1
             w.writerow([f"AG-{inv:05d}", site_code, wk.isoformat(), hrs, f"{hrs * AGENCY_RATE:.2f}"])
 
+    # The app writes a load report when it maps uploads; a direct run has nothing to report.
+    with open(out_dir / "_load_report.csv", "w", newline="") as f:
+        csv.writer(f).writerow(["source_system", "check_name", "issue_count", "total_records"])
+
     print(f"Wrote {len(employees)} employees, {len(shift_rows)} shifts, "
           f"{len(clock_rows)} clockings, {len(absence_rows)} absence spells, {inv} agency invoices to {out_dir}")
 

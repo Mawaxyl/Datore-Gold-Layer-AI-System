@@ -6,6 +6,7 @@ with shifts as (
            count(*) filter (where cover_type = 'Agency')    as shifts_agency,
            count(*) filter (where cover_type = 'Unfilled')  as shifts_unfilled
     from {{ ref('silver_shifts') }}
+    where site_code is not null
     group by all
 ),
 headcount as (
@@ -27,8 +28,8 @@ select
     h.headcount,
     coalesce(a.absence_days, 0)                                                 as absence_days,
     round(100.0 * coalesce(a.absence_days, 0)
-          / (h.headcount * day(last_day(s.month)) * 5.0 / 7), 1)               as absence_rate_pct
+          / nullif(h.headcount * day(last_day(s.month)) * 5.0 / 7, 0), 1)      as absence_rate_pct
 from shifts s
 join {{ ref('silver_sites') }} si on si.site_code = s.site_code and si.client_id = s.client_id
-join headcount h on h.site_code = s.site_code and h.client_id = s.client_id
+left join headcount h on h.site_code = s.site_code and h.client_id = s.client_id
 left join absence a on a.site_code = s.site_code and a.month = s.month and a.client_id = s.client_id

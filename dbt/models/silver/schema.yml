@@ -4,8 +4,6 @@ models:
     columns:
       - name: employee_id
         tests: [unique, not_null]
-      - name: hourly_rate
-        tests: [not_null]
   - name: silver_sites
     columns:
       - name: site_code
@@ -20,24 +18,14 @@ models:
         tests: [unique, not_null]
   - name: silver_shifts
     columns:
-      - name: shift_id
-        tests: [unique, not_null]
       - name: cover_type
         tests:
           - accepted_values:
               arguments: {values: ['Direct', 'Agency', 'Unfilled']}
-      - name: site_code
-        tests:
-          - relationships:
-              arguments: {to: ref('silver_sites'), field: site_code}
   - name: silver_clockings
     columns:
       - name: clocking_id
         tests: [unique, not_null]
-      - name: site_code
-        tests:
-          - relationships:
-              arguments: {to: ref('silver_sites'), field: site_code}
       - name: employee_id
         tests:
           - relationships:

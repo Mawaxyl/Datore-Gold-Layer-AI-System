@@ -8,8 +8,7 @@ models:
             columns: [client_id, contract_id, month]
     columns:
       - name: labour_margin_pct
-        description: "See metric_definitions.labour_margin_pct"
-        tests: [not_null]
+        description: "See metric_definitions.labour_margin_pct. Empty when a contract has no revenue figure."
   - name: gold_site_month_workforce
     description: "Standard Datore model: shift cover, agency use and absence per site per month."
     tests:
