@@ -25,7 +25,7 @@ import duckdb
 
 from . import config, profile
 
-BUILD_VERSION = "gold-format-2"          # bump when the gold format changes: older builds are rebuilt on view
+BUILD_VERSION = "gold-format-3"          # bump when the gold format changes: older builds are rebuilt on view
 RESERVED = {"data_health"}
 _locks: dict[str, threading.Lock] = {}
 

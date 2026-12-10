@@ -114,6 +114,17 @@ def _timestamp(v):
     return datetime.combine(d, t) if d and t else None
 
 
+def _yyyymm(v):
+    """202604 -> 1 April 2026; 20260415 -> 15 April 2026 (period and date numbers from finance systems)."""
+    m = re.fullmatch(r"((?:19|20)\d{2})(0[1-9]|1[0-2])(\d{2})?", v.strip())
+    if not m:
+        return None
+    try:
+        return date(int(m.group(1)), int(m.group(2)), int(m.group(3) or 1))
+    except ValueError:
+        return None
+
+
 def _bool(v):
     w = v.lower()
     return True if w in TRUE else False if w in FALSE else None
@@ -121,7 +132,7 @@ def _bool(v):
 
 PARSERS = [("boolean", _bool), ("integer", _int), ("decimal", _dec), ("money", _money), ("percent", _pct),
            ("date", _date), ("timestamp", _timestamp), ("time", _time)]
-PARSE = dict(PARSERS) | {"text": lambda v: v}
+PARSE = dict(PARSERS) | {"text": lambda v: v, "date": lambda v: _date(v) or _yyyymm(v)}
 
 
 def clean(v):
@@ -135,6 +146,10 @@ def infer_type(header: str, values: list) -> str:
     if not vals:
         return "text"
     w = words(header)
+    # a column of period numbers (202604) or date numbers (20260415) is a date, not a count or an ID
+    if all(re.fullmatch(r"\d{6}|\d{8}", v) for v in vals) and all(_yyyymm(v) for v in vals[:500]) and \
+            (re.search(r"date|month|period|yyyy|year|ym\b", w) or len(set(vals)) < 0.5 * len(vals)):
+        return "date"
     if ID_LIKE.search(w) or any(re.fullmatch(r"0\d+", v) for v in vals[:500]):     # codes, or numbers with leading zeros
         return "text"
     need = 0.8 * len(vals)

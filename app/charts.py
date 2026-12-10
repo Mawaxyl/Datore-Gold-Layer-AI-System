@@ -11,7 +11,10 @@ from html import escape
 
 from markupsafe import Markup
 
-SERIES = ["#265BAA", "#C2410C"]       # fixed order, never cycled
+# fixed order, never cycled; checked with the dataviz palette validator (colour-blind separation passes;
+# slots 3-6 sit below 3:1 contrast, so every chart also has a legend and the answer's table)
+SERIES = ["#265BAA", "#C2410C", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
+MAX_GROUPS = {"bar": 4, "line": 6}
 INK, MUTED, GRID = "#12224B", "#526079", "#E4E8F0"
 FONT = "'Darker Grotesque', Inter, Arial, sans-serif"
 
@@ -83,13 +86,20 @@ def build(columns, rows, chart_type, x_column, y_columns, title, series_column=N
             raise ValueError("with series_column give exactly one y column")
         si, yi = columns.index(series_column), columns.index(y_columns[0])
         groups = list(dict.fromkeys(str(r[si]) for r in rows))
-        if len(groups) > 2:
-            raise ValueError(f"series_column '{series_column}' has {len(groups)} values ({', '.join(groups[:6])}); "
-                             "a chart shows at most two groups. Filter to the two that matter, or chart without it")
+        limit = MAX_GROUPS[chart_type]
+        if len(groups) > limit:
+            raise ValueError(f"series_column '{series_column}' has {len(groups)} values ({', '.join(groups[:8])}); "
+                             f"a {chart_type} chart shows at most {limit} groups. "
+                             + ("Use a line chart (up to 6 groups) if x is time, " if chart_type == "bar" else "")
+                             + f"or keep the top {limit} by total and group the rest as 'Other'")
         cats = list(dict.fromkeys(r[xi] for r in rows))
-        series = [{"name": g, "values": [0.0] * len(cats)} for g in groups]
+        if all(hasattr(c, "year") for c in cats if c is not None):
+            cats = sorted(cats, key=lambda c: (c is None, c))
+        series = [{"name": g, "values": [None] * len(cats)} for g in groups]
         for r in rows:
-            series[groups.index(str(r[si]))]["values"][cats.index(r[xi])] += num(r[yi], y_columns[0])
+            vals = series[groups.index(str(r[si]))]["values"]
+            k = cats.index(r[xi])
+            vals[k] = (vals[k] or 0.0) + num(r[yi], y_columns[0])
         units = {unit_for(y_columns[0])}
     else:
         xs = [r[xi] for r in rows]
@@ -128,15 +138,19 @@ def _ticks(lo, hi, n=4):
     return out
 
 
-def _legend(series, x, y):
+def _legend(series, x, y, width=620):
+    """Returns (svg, rows). Wraps onto a new row when the next entry would run past the chart's width."""
     if len(series) < 2:
-        return ""
-    parts = []
+        return "", 0
+    parts, x0, rows = [], x, 1
     for i, s in enumerate(series):
+        w = 30 + 8 * len(s["name"])
+        if x + w > width and x > x0:
+            x, y, rows = x0, y + 20, rows + 1
         parts.append(f'<rect x="{x}" y="{y - 9}" width="10" height="10" rx="2" fill="{SERIES[i]}"/>'
                      f'<text x="{x + 15}" y="{y}" fill="{INK}" font-size="14">{escape(s["name"])}</text>')
-        x += 30 + 8 * len(s["name"])
-    return "".join(parts)
+        x += w
+    return "".join(parts), rows
 
 
 def render(chart) -> Markup:
@@ -159,15 +173,16 @@ def _bar(c):
     band = n_s * bar + (n_s - 1) * gap_s + band_pad
     left = min(220, 12 + 8 * max(len(x) for x in cats))
     width, right = 640, 70
-    top = 40 + (22 if n_s > 1 else 0)
+    legend, rows = _legend(series, left, 48)
+    top = 40 + 22 * rows
     height = top + band * len(cats) + 30
-    vals = [v for s in series for v in s["values"]]
+    vals = [v for s in series for v in s["values"] if v is not None]
     lo, hi = min(0, min(vals)), max(0, max(vals))
     ticks = _ticks(lo, hi)
     lo, hi = min(lo, ticks[0]), max(hi, ticks[-1])
     compact = max(abs(t) for t in ticks) >= 10000
     scale = lambda v: left + (v - lo) / ((hi - lo) or 1) * (width - left - right)
-    out = [_legend(series, left, 48)]
+    out = [legend]
     for t in ticks:
         x = scale(t)
         out.append(f'<line x1="{x:.1f}" x2="{x:.1f}" y1="{top - 6}" y2="{height - 26}" stroke="{GRID}" stroke-width="1"/>'
@@ -180,6 +195,8 @@ def _bar(c):
                    f'text-anchor="end">{escape(cat[:28])}</text>')
         for j, s in enumerate(series):
             v = s["values"][i]
+            if v is None:
+                continue
             y = y0 + j * (bar + gap_s)
             x1, x2 = sorted((zero, scale(v)))
             w = max(x2 - x1, 1)
@@ -203,8 +220,10 @@ def _bar(c):
 
 def _line(c):
     unit, series, cats = c["unit"], c["series"], c["x"]
-    width, height, left, right, top, bottom = 640, 300, 64, 110, 40 + (22 if len(series) > 1 else 0), 34
-    vals = [v for s in series for v in s["values"]]
+    legend, rows = _legend(series, 64, 48)
+    width, left, right, top, bottom = 640, 64, 110, 40 + 22 * rows, 34
+    height = top + 226
+    vals = [v for s in series for v in s["values"] if v is not None]
     lo, hi = min(vals), max(vals)
     lo = 0 if lo >= 0 and lo < (hi - lo) * 2 else lo
     ticks = _ticks(lo, hi)
@@ -212,7 +231,7 @@ def _line(c):
     compact = max(abs(t) for t in ticks) >= 10000
     sx = lambda i: left + (i / max(len(cats) - 1, 1)) * (width - left - right)
     sy = lambda v: top + (1 - (v - lo) / ((hi - lo) or 1)) * (height - top - bottom)
-    out = [_legend(series, left, 48)]
+    out = [legend]
     for t in ticks:
         y = sy(t)
         out.append(f'<line x1="{left}" x2="{width - right}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>'
@@ -224,13 +243,23 @@ def _line(c):
             out.append(f'<text x="{sx(i):.1f}" y="{height - 10}" fill="{MUTED}" font-size="13" text-anchor="middle">'
                        f'{escape(cat)}</text>')
     for j, s in enumerate(series):
-        pts = " ".join(f"{sx(i):.1f},{sy(v):.1f}" for i, v in enumerate(s["values"]))
-        out.append(f'<polyline points="{pts}" fill="none" stroke="{SERIES[j]}" stroke-width="2" '
-                   f'stroke-linejoin="round" stroke-linecap="round"/>')
+        runs, run = [], []
+        for i, v in enumerate(s["values"]):          # a missing month breaks the line rather than dropping to 0
+            if v is None:
+                runs, run = runs + ([run] if run else []), []
+            else:
+                run.append(f"{sx(i):.1f},{sy(v):.1f}")
+        for r in runs + ([run] if run else []):
+            out.append(f'<polyline points="{" ".join(r)}" fill="none" stroke="{SERIES[j]}" stroke-width="2" '
+                       f'stroke-linejoin="round" stroke-linecap="round"/>')
         for i, v in enumerate(s["values"]):
+            if v is None:
+                continue
             out.append(f'<circle cx="{sx(i):.1f}" cy="{sy(v):.1f}" r="4" fill="{SERIES[j]}" stroke="#fff" stroke-width="2">'
                        f'<title>{escape(cats[i])}, {escape(s["name"])}: {escape(fmt(v, unit))}</title></circle>')
-        last = s["values"][-1]
+        last = next((v for v in reversed(s["values"]) if v is not None), None)
+        if last is None or len(series) > 4:          # with many lines the legend and table carry the values
+            continue
         out.append(f'<text x="{sx(len(cats) - 1) + 10:.1f}" y="{sy(last) + 5:.1f}" fill="{INK}" font-size="14">'
                    f'{escape(fmt(last, unit))}</text>')
     return _frame(width, height, c["title"], "".join(out))

@@ -290,3 +290,29 @@ def test_charts_split_by_a_group_and_refuse_unreadable_layouts():
     assert auto and len(auto["series"]) == 2
     from app.main import answer_html
     assert str(answer_html("1. **Age** <b>x</b>\nnext")) == "1. <strong>Age</strong> &lt;b&gt;x&lt;/b&gt;<br>next"
+
+
+def test_monthly_revenue_for_several_partners(client):
+    """Your question: a month number column (202604) and five partners on one line chart."""
+    from datetime import date
+    from app import charts, gold, pipeline, profile
+    assert profile.infer_type("Short DateNum", ["202604", "202605", "202606"]) == "date"
+    assert profile.PARSE["date"]("202604") == date(2026, 4, 1) and profile.PARSE["date"]("20260415") == date(2026, 4, 15)
+    assert profile.infer_type("Total", ["202604", "1500", "37"]) == "integer"        # ordinary numbers stay numbers
+    c, cid = new_client_user(client, "Revenue Co", "ops@revenue.example")
+    csv = "Short DateNum,Service Partner,Total Monthly RR\n" + "\n".join(
+        f"2026{m:02d},{p},{1000 * (i + 1) + m}" for m in range(4, 10) for i, p in enumerate(
+            ["Anchor", "Bidvest", "Equans", "Rapport", "ANSA"]) if not (p == "ANSA" and m < 8))
+    c.post("/upload", files=[("files", ("revenue.csv", csv.encode(), "text/csv"))])
+    cols, rows = gold.query(cid, 'select short_date_num, service_partner, sum(total_monthly_rr) as revenue '
+                                 'from gold."revenue" group by 1, 2 order by 1, 2')
+    assert rows[0][0] == date(2026, 4, 1)
+    ch = charts.build(cols, rows, "line", "short_date_num", ["revenue"], "Monthly revenue by partner", "service_partner")
+    assert len(ch["series"]) == 5 and ch["x"][0] == "Apr 2026"
+    ansa = next(s for s in ch["series"] if s["name"] == "ANSA")
+    assert ansa["values"][:4] == [None] * 4                          # absent months are gaps, not zero
+    svg = str(charts.render(ch))
+    assert svg.count("<polyline") == 5 and "ANSA" in svg
+    import pytest
+    with pytest.raises(ValueError, match="Use a line chart"):
+        charts.build(cols, rows, "bar", "short_date_num", ["revenue"], "t", "service_partner")

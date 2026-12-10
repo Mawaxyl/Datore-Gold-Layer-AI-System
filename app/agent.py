@@ -35,8 +35,8 @@ TOOLS_SPEC = [
             "x_column": {"type": "string"},
             "y_columns": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 2},
             "series_column": {"type": "string", "description": "Optional: a column that splits the bars or lines "
-                              "into two groups (e.g. status Active / Inactive) when the result has one row per x "
-                              "value per group. At most two groups."},
+                              "into groups (e.g. status, or service partner) when the result has one row per x "
+                              "value per group. Up to 4 groups for bar, 6 for line."},
         }, "required": ["type", "title", "x_column", "y_columns"]},
     },
 ]
@@ -92,9 +92,10 @@ How to work:
   write one short paragraph per finding, at most five, each with its figures. No headings or bullet lists.
 - Write your whole answer in your final message, after all your queries: it is the only text the person sees.
 - Plain text only: no markdown (no **, #, or numbered or bulleted lists). Separate findings with a blank line.
-- Charts must be readable: at most 15 bars (take the top 10 by size), one bar per category. To compare two groups
-  (e.g. active and inactive) query one row per category per group and pass the group column as series_column.
-  To compare more than two groups, use percentages within each category or draw separate charts.
+- Charts must be readable: at most 15 bars (take the top 10 by size), one bar per category. To compare groups
+  (e.g. active and inactive, or service partners) query one row per x value per group and pass the group column
+  as series_column: up to 4 groups on a bar chart, up to 6 lines on a line chart. Over time, use a line chart.
+  With more groups, keep the largest by total and group the rest as 'Other'.
 - Whenever the answer compares two or more groups (statuses, sites, roles...) or shows change over time, run a
   query that returns exactly the rows to plot and call show_chart straight after it, before the next query.
   You can draw up to three charts. If show_chart says it could not draw, read why, fix it (usually: run the query
