@@ -230,3 +230,30 @@ def test_questions_can_be_removed_or_cleared(client):
     assert [x["question"] for x in store.recent_chats(cid, "ops@clear.example")] == ["What data have I uploaded?"]
     c.post("/ask/clear", data={})
     assert store.recent_chats(cid, "ops@clear.example") == [] and "Clear all" not in c.get("/ask").text
+
+
+def test_a_summary_keeps_all_its_text_and_several_charts(client, monkeypatch):
+    """The model writes findings between its queries and ends with a short line: nothing is lost, every chart shows."""
+    import json as _json
+    from types import SimpleNamespace as NS
+    from app import agent, config
+    c, cid = new_client_user(client, "Summary Co", "ops@summary.example")
+    c.post("/upload", files=[("files", ("users.csv", b"User ID,Status,Type\n1,Active,User\n2,Inactive,User\n"
+                                                     b"3,Active,Manager\n4,Active,User\n", "text/csv"))])
+    def call(i, name, args):
+        return NS(id=f"c{i}", function=NS(name=name, arguments=_json.dumps(args)))
+    script = [
+        NS(content="Most accounts are active: 3 of 4.", tool_calls=[call(1, "run_sql", {"sql": 'select status, count(*) as n from gold."users" group by 1 order by 1'})]),
+        NS(content="", tool_calls=[call(2, "show_chart", {"type": "bar", "title": "By status", "x_column": "status", "y_columns": ["n"]})]),
+        NS(content="Users outnumber managers three to one.", tool_calls=[call(3, "run_sql", {"sql": 'select type, count(*) as n from gold."users" group by 1 order by 1'})]),
+        NS(content="", tool_calls=[call(4, "show_chart", {"type": "bar", "title": "By type", "x_column": "type", "y_columns": ["n"]})]),
+        NS(content="Let me know if you want more detail.", tool_calls=None),
+    ]
+    class Fake:
+        def __init__(self):
+            self.chat = NS(completions=NS(create=lambda **kw: NS(choices=[NS(message=script.pop(0))])))
+    monkeypatch.setattr(config, "AI_PROVIDER", "azure_openai")
+    monkeypatch.setattr(agent, "_azure_client", lambda: Fake())
+    a = agent.ask(cid, "Summary Co", "Give me a summary with graphs")
+    assert "3 of 4" in a["text"] and "three to one" in a["text"] and "more detail" in a["text"]
+    assert [ch["title"] for ch in a["charts"]] == ["By status", "By type"]

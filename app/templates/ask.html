@@ -80,7 +80,7 @@
   </div>
   <article class="card a">
     {% for para in c.answer.text.split('\n\n') %}<p>{{ para }}</p>{% endfor %}
-    {% if c.answer.chart %}{{ c.answer.chart | chart }}{% endif %}
+    {% for ch in (c.answer.charts or ([c.answer.chart] if c.answer.chart else [])) %}{{ ch | chart }}{% endfor %}
     {% if c.answer.table and c.answer.table.rows %}
     <div class="tablewrap"><table>
       <thead><tr>{% for col in c.answer.table.columns %}<th>{{ col.replace('_', ' ') }}</th>{% endfor %}</tr></thead>
