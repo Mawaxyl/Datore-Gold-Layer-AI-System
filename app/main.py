@@ -296,6 +296,15 @@ def ask_form(request: Request):
                 focus=focus, focus_d=next((d for d in datasets if d["table"] == focus), None))
 
 
+@app.post("/ask/clear")
+def clear_chats(request: Request, chat_id: str = Form("")):
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    store.delete_chats(client["client_id"], user["email"], int(chat_id) if chat_id.isdigit() else None)
+    return RedirectResponse("/ask", status_code=303)
+
+
 @app.post("/ask")
 def ask(request: Request, question: str = Form(...), focus: str = Form("")):
     user, client = client_context(request)

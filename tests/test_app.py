@@ -205,3 +205,28 @@ def test_files_uploaded_before_this_version_show_on_every_page(client):
         r = c.get(path)
         assert r.status_code == 200, path
         assert "db_userlist" in r.text, path
+
+
+def test_a_chart_is_drawn_when_the_ai_compares_groups_without_one():
+    from datetime import date
+    from app import agent
+    chart = agent.auto_chart((["status", "count"], [["Inactive", 1205], ["Active", 1144]]))
+    assert chart["type"] == "bar" and chart["x"] == ["Inactive", "Active"] and chart["series"][0]["values"] == [1205, 1144]
+    line = agent.auto_chart((["month", "records"], [[date(2026, 10, 1), 5], [date(2026, 11, 1), 8]]))
+    assert line["type"] == "line"
+    assert agent.auto_chart((["count"], [[3]])) is None                    # a single number: no chart
+    assert agent.auto_chart((["a", "b"], [["x", "y"], ["z", "w"]])) is None  # nothing to measure
+
+
+def test_questions_can_be_removed_or_cleared(client):
+    c, cid = new_client_user(client, "Clear Co", "ops@clear.example")
+    c.post("/upload", files=[("files", ("users.csv", b"User ID,Status\n1,Active\n2,Disabled\n", "text/csv"))])
+    c.post("/ask", data={"question": "What data have I uploaded?"})
+    c.post("/ask", data={"question": "How many active against inactive?"})
+    from app import store
+    chats = store.recent_chats(cid, "ops@clear.example")
+    assert len(chats) == 2 and "Clear all" in c.get("/ask").text
+    c.post("/ask/clear", data={"chat_id": str(chats[0]["id"])})
+    assert [x["question"] for x in store.recent_chats(cid, "ops@clear.example")] == ["What data have I uploaded?"]
+    c.post("/ask/clear", data={})
+    assert store.recent_chats(cid, "ops@clear.example") == [] and "Clear all" not in c.get("/ask").text

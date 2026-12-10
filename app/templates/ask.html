@@ -63,9 +63,21 @@
   </div>
 </div>
 
+{% if chats %}
+<div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+  <h2>Your recent questions</h2>
+  <form method="post" action="/ask/clear" onsubmit="return confirm('Clear all your questions and answers?')">
+    <button type="submit" style="background:#fff;border:1.5px solid var(--error);color:var(--error);border-radius:8px;min-height:44px;padding:8px 18px;font:600 18px var(--font);cursor:pointer">Clear all</button></form>
+</div>
+{% endif %}
 {% for c in chats %}
 <div style="display:flex;flex-direction:column;gap:12px">
-  <div class="q">{{ c.question }}</div>
+  <div style="display:flex;justify-content:flex-end;align-items:flex-start;gap:12px">
+    <form method="post" action="/ask/clear" style="align-self:center"><input type="hidden" name="chat_id" value="{{ c.id }}">
+      <button type="submit" aria-label="Remove this question" title="Remove this question"
+        style="background:none;border:0;color:var(--error);font:600 17px var(--font);cursor:pointer">Remove</button></form>
+    <div class="q">{{ c.question }}</div>
+  </div>
   <article class="card a">
     {% for para in c.answer.text.split('\n\n') %}<p>{{ para }}</p>{% endfor %}
     {% if c.answer.chart %}{{ c.answer.chart | chart }}{% endif %}

@@ -178,6 +178,15 @@ def save_chat(client_id, email, question, answer_json):
         )
 
 
+def delete_chats(client_id, email, chat_id=None):
+    """Clears one question and answer, or all of them, for this person and client only."""
+    with connect() as con:
+        if chat_id is None:
+            con.execute("delete from chats where client_id = ? and email = ?", (client_id, email))
+        else:
+            con.execute("delete from chats where client_id = ? and email = ? and id = ?", (client_id, email, chat_id))
+
+
 def recent_chats(client_id, email, limit=5):
     with connect() as con:
         return [dict(r) for r in con.execute(
