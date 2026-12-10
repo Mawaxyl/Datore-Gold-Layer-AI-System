@@ -71,19 +71,19 @@ Every row carries `client_id`, so going multi-client later means loading more cl
 ## The web app
 
 ```
-app/main.py       pages and routes: sign in, Datore admin, Overview, Upload data, Ask your data
+app/main.py       pages and routes: sign in, Datore admin, Overview, a page per table, Upload data, Data health, Ask your data
 app/store.py      the platform's own small database: clients, users, chat history (SQLite)
-app/standard_model.py  the standard Datore model: datasets, fields, what gold needs (see docs/STANDARD_MODEL.md)
-app/mapping.py    works out what each uploaded file is and maps its columns (names first, then AI on column names only)
-app/normalise.py  converts mapped files: dates, times past midnight, £ amounts, cover types
-app/pipeline.py   uploads: keeps any CSV as it arrived, mapping review, builds gold for that client
+app/profile.py    the gold format: column names, types, value cleaning, privacy rules (see docs/GOLD_STANDARD.md)
+app/pipeline.py   uploads (bronze, kept as they arrived) and the build: one clean gold table per file, plus its health
 app/gold.py       read-only queries on a client's gold tables, with the SQL guard rails
-app/agent.py      "Ask your data": the AI's two tools, Claude / Azure OpenAI providers, and demo mode
+app/agent.py      "Ask your data": the AI's tools, Claude / Azure OpenAI providers, and demo mode
 app/templates/    the screens (Datore Design System colours and type)
-tests/            end-to-end tests: sign-in, client isolation, upload, pipeline, Ask
+tests/            end-to-end tests: sign-in, client isolation, upload, gold format, data health, Ask
 ```
 
-Every client has its own folder and its own warehouse file, so one client's numbers can never appear in another client's screens. A new upload is built into a separate file and only replaces the live one when every data test passes.
+Every client has its own folder and its own warehouse file, so one client's numbers can never appear in another client's screens. Each build goes into a separate file and only replaces the live one when it has finished.
+
+The app builds gold directly in Python and DuckDB. The `dbt/` folder is the earlier contract-metrics model (revenue, labour, margin) for the Northgate sample; it is kept, and tested on GitHub, as the basis for a Datore metrics layer on top of gold later, but the app does not use it.
 
 ### Run it on your laptop
 
@@ -105,7 +105,7 @@ Run the tests with `python -m pytest -q`.
 | `ANTHROPIC_API_KEY` | Claude |
 | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT` | A model you deploy in Azure |
 
-The AI can only run single read-only SELECT queries on the gold tables and read the metric definitions.
+The AI is shown every gold table with its columns, types, ranges and common values, and can only run single read-only SELECT queries on them. Columns that identify a person never reach gold, so the AI never sees them.
 
 ### Put it online
 

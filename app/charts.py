@@ -33,7 +33,7 @@ def fmt(v: float, unit: str, compact=False, tick=False) -> str:
         return f"{sign}£{abs(v):,.0f}"
     if unit == "%":
         return f"{v:.0f}%" if tick and float(v).is_integer() else f"{v:.1f}%"
-    return f"{v:,.0f}" if abs(v) >= 100 else f"{v:,.1f}"
+    return f"{v:,.0f}" if abs(v) >= 100 or float(v).is_integer() else f"{v:,.1f}"
 
 
 def label(v) -> str:

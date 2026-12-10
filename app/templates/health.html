@@ -3,36 +3,32 @@
 {% block main %}
 <header style="display:flex;flex-direction:column;gap:8px">
   <h1>Data health</h1>
-  <p class="lede">What we found and fixed in your data, and how each file you sent was used.</p>
+  <p class="lede">How well each table meets the gold standard: every row read, no duplicates, every value the right type, and as few gaps as possible.</p>
 </header>
 
+{% if not data %}
+<p class="muted">Nothing has been built yet. <a href="/upload">Upload a file</a> and its checks appear here.</p>
+{% else %}
+<div class="grid4">
+  <div class="card metric"><div class="label">Overall health</div><div class="value">{{ data.health | pct }}</div>
+    <div class="ctx">Average of {{ data.tables }} table{{ 's' if data.tables != 1 }}</div></div>
+</div>
+{% for d in data.datasets %}
 <section style="display:flex;flex-direction:column;gap:12px">
-  <h2>Checks on your last build</h2>
-  {% if checks %}
+  <h2 style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><a href="/datasets/{{ d.table }}">{{ d.table }}</a>
+    <span class="badge {{ 'success' if d.health_score >= 90 else ('warning' if d.health_score >= 70 else 'error') }}">{{ d.health_score | pct }}</span></h2>
+  <p class="muted">From {{ d.filename }}: {{ '{:,}'.format(d.rows_in_file) }} rows received, {{ '{:,}'.format(d.rows) }} in gold.</p>
   <div class="tablewrap"><table>
-    <thead><tr><th>Source</th><th>Check</th><th class="num">Records affected</th><th class="num">Of</th><th class="num">Health</th></tr></thead>
-    <tbody>{% for h in checks %}<tr><td>{{ h.source_system }}</td><td>{{ h.check_name }}</td><td class="num">{{ '{:,}'.format(h.issue_count) }}</td>
-      <td class="num">{{ '{:,}'.format(h.total_records) }}</td>
-      <td class="num">{% if h.health_pct < 80 %}<span class="badge warning">{{ h.health_pct | pct }}</span>{% else %}{{ h.health_pct | pct }}{% endif %}</td></tr>{% endfor %}</tbody>
+    <thead><tr><th>Check</th><th class="num">Affected</th><th class="num">Of</th><th class="num">Health</th></tr></thead>
+    <tbody>{% for h in d.health %}<tr><td>{{ h.check }}</td><td class="num">{{ '{:,}'.format(h.issues) }}</td><td class="num">{{ '{:,}'.format(h.total) }}</td>
+      <td class="num">{% if h.health_pct < 80 %}<span class="badge warning">{{ h.health_pct | pct }}</span>{% else %}{{ h.health_pct | pct }}{% endif %}</td></tr>{% endfor %}
+      {% for c in d.columns if c.bad %}<tr><td colspan="4" class="muted" style="font-size:16px">{{ '{:,}'.format(c.bad) }} value{{ 's' if c.bad != 1 }} in <code>{{ c.name }}</code> did not read as {{ c.type }} and were left empty</td></tr>{% endfor %}
+    </tbody>
   </table></div>
-  {% elif built %}
-  <p class="muted">Your last build found nothing to fix.</p>
-  {% else %}
-  <p class="muted">Nothing has been built yet. Upload your files and press Build my overview on the <a href="/upload">Upload page</a>; the checks appear here.</p>
-  {% endif %}
 </section>
-
-<section style="display:flex;flex-direction:column;gap:12px">
-  <h2>Your files</h2>
-  {% if files %}
-  <div class="tablewrap"><table>
-    <thead><tr><th>File</th><th class="num">Rows</th><th>Used as</th><th>Status</th></tr></thead>
-    <tbody>{% for f in files %}
-      <tr><td>{{ f.filename }}</td><td class="num">{{ '{:,}'.format(f.rows) }}</td>
-      <td>{{ f.dataset_label }}{% if f.missing_labels %}<br><span style="font-size:15px;color:var(--warning)">Missing: {{ f.missing_labels | join(', ') }}</span>{% endif %}</td>
-      <td><span class="badge {{ 'warning' if f.status == 'Needs review' else ('info' if f.status in ('Ignored', 'Ready') else ('error' if f.status == 'Failed checks' else 'success')) }}">{{ f.status }}</span></td></tr>
-    {% endfor %}</tbody>
-  </table></div>
-  {% else %}<p class="muted">No files yet. <a href="/upload">Upload data</a>.</p>{% endif %}
-</section>
+{% endfor %}
+{% for f in files if f.error %}
+<div class="alert warning" role="status"><strong>{{ f.filename }} could not be read</strong><span>{{ f.error }}</span></div>
+{% endfor %}
+{% endif %}
 {% endblock %}

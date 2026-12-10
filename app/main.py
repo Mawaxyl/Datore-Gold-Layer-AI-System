@@ -13,8 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import agent, charts, config, gold, mapping, pipeline, store
-from .standard_model import DATASETS, ORDER
+from . import agent, charts, config, gold, pipeline, store
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Datore gold demo", docs_url=None, redoc_url=None)
@@ -36,7 +35,15 @@ def month(d):
     return d.strftime("%b %Y") if d else ""
 
 
-templates.env.filters.update(money=money, pct=pct, month=month, chart=charts.render)
+def isodate(s):
+    try:
+        from datetime import date
+        return date.fromisoformat(str(s)[:10]).strftime("%d %b %Y")
+    except ValueError:
+        return s
+
+
+templates.env.filters.update(money=money, pct=pct, month=month, isodate=isodate, chart=charts.render)
 
 store.init()
 
@@ -158,8 +165,8 @@ def admin_sample(request: Request, client_id: str = Form(...)):
     result = pipeline.load_sample_data(client_id)
     request.session["viewing"] = client_id
     request.session["flash"] = {"tone": "success" if result["ok"] else "error",
-                                "text": ("Sample data loaded: " + result["summary"] + ".") if result["ok"]
-                                else "Sample data failed its checks: " + "; ".join(result["errors"])}
+                                "text": (f"Sample data loaded: {result['tables']} tables, {result['rows']:,} rows in gold.") if result["ok"]
+                                else "Some sample files could not be read: " + "; ".join(result["errors"])}
     return RedirectResponse("/admin", status_code=303)
 
 
@@ -172,48 +179,61 @@ def client_context(request):
     return user, current_client(request, user)
 
 
-@app.get("/", response_class=HTMLResponse)
-def overview(request: Request):
+def _client_or_redirect(request):
     user, client = client_context(request)
     if not user:
-        return login_redirect()
+        return None, None, login_redirect()
     if not client:
-        return RedirectResponse("/admin", status_code=303)
-    data = gold.overview(client["client_id"]) if gold.has_data(client["client_id"]) else None
-    return page(request, "overview.html", user, client, data=data, nav="overview")
+        return None, None, RedirectResponse("/admin", status_code=303)
+    pipeline.ensure_built(client["client_id"])
+    return user, client, None
+
+
+@app.get("/", response_class=HTMLResponse)
+def overview(request: Request):
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
+    return page(request, "overview.html", user, client, data=gold.summary(client["client_id"]), nav="overview")
+
+
+@app.get("/datasets/{table}", response_class=HTMLResponse)
+def dataset_page(request: Request, table: str):
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
+    d = pipeline.get_dataset(client["client_id"], table)
+    if not d:
+        return RedirectResponse("/", status_code=303)
+    cols, rows = gold.preview(client["client_id"], table)
+    return page(request, "dataset.html", user, client, nav="overview", d=d, preview_cols=cols,
+                preview_rows=[[gold.fmt(v) for v in r] for r in rows])
 
 
 @app.get("/health", response_class=HTMLResponse)
 def health_page(request: Request):
-    user, client = client_context(request)
-    if not user:
-        return login_redirect()
-    if not client:
-        return RedirectResponse("/admin", status_code=303)
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
     cid = client["client_id"]
-    checks = gold.health(cid) if gold.has_data(cid) else []
-    return page(request, "health.html", user, client, nav="health", checks=checks, built=gold.has_data(cid),
-                files=pipeline.files_view(cid))
+    return page(request, "health.html", user, client, nav="health", data=gold.summary(cid),
+                files=pipeline.read_files(cid))
 
 
 @app.get("/upload", response_class=HTMLResponse)
 def upload_form(request: Request):
-    user, client = client_context(request)
-    if not user:
-        return login_redirect()
-    if not client:
-        return RedirectResponse("/admin", status_code=303)
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
     cid = client["client_id"]
-    return page(request, "upload.html", user, client, nav="upload",
-                datasets=pipeline.dataset_status(cid), files=pipeline.files_view(cid),
-                missing=pipeline.missing_minimum(cid), review=len(pipeline.needs_review(cid)),
-                can_build=pipeline.ready_to_build(cid),
+    files = sorted(pipeline.read_files(cid), key=lambda f: f["uploaded_at"], reverse=True)
+    return page(request, "upload.html", user, client, nav="upload", files=files,
                 results=request.session.pop("upload_results", None), build=request.session.pop("build", None))
 
 
 def _build_into_session(request, cid):
     b = pipeline.build(cid)
-    request.session["build"] = {"ok": b["ok"], "summary": b["summary"], "errors": b["errors"]}
+    request.session["build"] = b
 
 
 @app.post("/upload")
@@ -226,10 +246,9 @@ async def upload(request: Request, files: list[UploadFile] = File(...)):
     for f in files[:10]:
         content = await f.read(config.MAX_UPLOAD_BYTES + 1)
         r = pipeline.save_upload(cid, f.filename or "file", content)
-        results.append({k: r.get(k) for k in ("file", "ok", "message", "status", "id")})
+        results.append({k: r.get(k) for k in ("file", "ok", "message")})
     request.session["upload_results"] = results
-    # Build straight away when everything uploaded was understood.
-    if any(r["ok"] for r in results) and pipeline.ready_to_build(cid) and not pipeline.needs_review(cid):
+    if any(r["ok"] for r in results):
         _build_into_session(request, cid)
     return RedirectResponse("/upload", status_code=303)
 
@@ -243,73 +262,47 @@ def build_now(request: Request):
     return RedirectResponse("/upload", status_code=303)
 
 
-@app.get("/files/{file_id}", response_class=HTMLResponse)
-def review_file(request: Request, file_id: str):
-    user, client = client_context(request)
-    if not user or not client:
-        return login_redirect()
-    f = pipeline.get_file(client["client_id"], file_id)
-    if not f:
-        return RedirectResponse("/upload", status_code=303)
-    chosen = request.query_params.get("dataset") or f["dataset"]
-    if chosen and chosen not in DATASETS and chosen != "ignore":
-        chosen = None
-    proposal = f["mapping"] if chosen == f["dataset"] else (
-        mapping.map_to_dataset(chosen, f["headers"]) if chosen in DATASETS else {})
-    return page(request, "mapping.html", user, client, nav="upload", file=f, chosen=chosen,
-                proposal=proposal, datasets=DATASETS, order=ORDER)
-
-
-@app.post("/files/{file_id}")
-async def save_review(request: Request, file_id: str):
-    user, client = client_context(request)
-    if not user or not client:
-        return login_redirect()
-    form = await request.form()
-    dataset = form.get("dataset") or None
-    fields = {k[6:]: v for k, v in form.items() if k.startswith("field:") and v}
-    pipeline.set_mapping(client["client_id"], file_id, dataset, fields)
-    return RedirectResponse("/upload", status_code=303)
-
-
 @app.post("/files/{file_id}/remove")
 def remove_upload(request: Request, file_id: str):
     user, client = client_context(request)
     if not user or not client:
         return login_redirect()
     pipeline.remove_file(client["client_id"], file_id)
+    _build_into_session(request, client["client_id"])
     return RedirectResponse("/upload", status_code=303)
-
-
-@app.get("/examples/{dataset}")
-def download_example(request: Request, dataset: str):
-    if not current_user(request):
-        return login_redirect()
-    if dataset not in DATASETS:
-        return PlainTextResponse("Unknown example", status_code=404)
-    return PlainTextResponse(pipeline.example_csv(dataset), media_type="text/csv",
-                             headers={"Content-Disposition": f'attachment; filename="example_{dataset}.csv"'})
 
 
 @app.get("/ask", response_class=HTMLResponse)
 def ask_form(request: Request):
-    user, client = client_context(request)
-    if not user:
-        return login_redirect()
-    if not client:
-        return RedirectResponse("/admin", status_code=303)
-    chats = store.recent_chats(client["client_id"], user["email"])
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
+    cid = client["client_id"]
+    chats = store.recent_chats(cid, user["email"])
     for c in chats:
         c["answer"] = json.loads(c["answer_json"])
-    return page(request, "ask.html", user, client, nav="ask", chats=chats)
+    datasets = pipeline.datasets(cid)
+    focus = request.query_params.get("focus", request.session.get("ask_focus", ""))
+    if not any(d["table"] == focus for d in datasets):
+        focus = ""
+    chips = ["What data have I uploaded?", "What did the last upload fix?"]
+    first = next((d for d in datasets if d["table"] == focus), datasets[0] if datasets else None)
+    if first:
+        status = next((c for c in first["columns"] if agent.STATUS_WORDS.search(c["name"]) and c.get("top")), None)
+        if status:
+            chips.insert(0, f"How many records are there by {status['name'].replace('_', ' ')}?")
+        chips.insert(0, f"Summarise {first['filename']}")
+    return page(request, "ask.html", user, client, nav="ask", chats=chats, datasets=datasets, chips=chips,
+                focus=focus, focus_d=next((d for d in datasets if d["table"] == focus), None))
 
 
 @app.post("/ask")
-def ask(request: Request, question: str = Form(...)):
+def ask(request: Request, question: str = Form(...), focus: str = Form("")):
     user, client = client_context(request)
     if not user or not client:
         return login_redirect()
+    request.session["ask_focus"] = focus
     if question.strip():
-        answer = agent.ask(client["client_id"], client["name"], question)
-        store.save_chat(client["client_id"], user["email"], question.strip()[:1000], json.dumps(answer))
+        answer = agent.ask(client["client_id"], client["name"], question, focus)
+        store.save_chat(client["client_id"], user["email"], question.strip()[:1000], json.dumps(answer, default=str))
     return RedirectResponse("/ask", status_code=303)

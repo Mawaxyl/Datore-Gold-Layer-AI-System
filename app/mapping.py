@@ -95,7 +95,20 @@ def _format_of(values):
     return "text"
 
 
-def suggest(filename: str, headers: list[str], rows: list[list[str]]) -> dict:
+PERSONAL = re.compile(
+    r"^(name|names)$|\b(first|last|sur|fore|full|given|middle|display|employee|staff|user|person|worker|preferred|maiden)\s?names?\b"
+    r"|\b(surname|forename|e ?mail|phone|mobile|telephone|tel|address|postcode|post code|zip|dob|birth|ni number|"
+    r"national insurance|nino|bank|sort code|account number|iban|passport|password|ethnicity|religion|gender|sex|"
+    r"medical|disability|next of kin|emergency contact)\b")
+
+
+def is_personal(header: str, fmt: str = "") -> bool:
+    """Columns that identify or describe a person (names, contact details, special category data).
+    They stay in the stored file but are never shown to the AI."""
+    return bool(PERSONAL.search(norm(header))) or fmt == "email"
+
+
+def suggest(filename: str, headers: list[str], rows: list[list[str]], use_ai: bool = True) -> dict:
     """Returns {dataset, mapping, missing, method}. dataset is None if nothing fits."""
     fname = filename.lower()
     best = None
@@ -104,13 +117,14 @@ def suggest(filename: str, headers: list[str], rows: list[list[str]]) -> dict:
         req = required_fields(ds)
         got = [f for f in req if f in mapping]
         hint = 1 if any(k in fname for k in FILENAME_HINTS[ds]) else 0
-        key = (len(got) / len(req), hint, len(mapping))
+        # every required field found first, then the file name, then how many columns fit in all
+        key = (len(got) == len(req), hint, len(mapping), len(got) / len(req))
         if best is None or key > best[0]:
             best = (key, ds, mapping)
-    (coverage, hint, n), ds, mapping = best
+    (full, hint, n, coverage), ds, mapping = best
     result = {"dataset": ds if (coverage > 0 or hint) else None, "mapping": mapping if (coverage > 0 or hint) else {},
               "method": "names"}
-    if (result["dataset"] is None or coverage < 1) and config.AI_PROVIDER in ("anthropic", "azure_openai"):
+    if use_ai and (result["dataset"] is None or coverage < 1) and config.AI_PROVIDER in ("anthropic", "azure_openai"):
         ai = suggest_with_ai(filename, headers, describe_columns(headers, rows))
         if ai and ai["dataset"]:
             ai_cov = sum(1 for f in required_fields(ai["dataset"]) if f in ai["mapping"]) / len(required_fields(ai["dataset"]))

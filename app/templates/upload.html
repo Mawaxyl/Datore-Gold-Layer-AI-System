@@ -3,20 +3,19 @@
 {% block main %}
 <header style="display:flex;flex-direction:column;gap:8px">
   <h1>Upload data</h1>
-  <p class="lede">Add the exports from your systems, in whatever layout they come. We keep each file as it arrived, match its columns to our standard model, then collect, clean and check everything into one source of truth.</p>
+  <p class="lede">Add any CSV export, in whatever layout it comes. We keep each file exactly as it arrived, then clean it into a gold table in one standard format and check its health.</p>
 </header>
 
 {% if results %}
 <div class="card" role="status" style="display:flex;flex-direction:column;gap:8px">
   <h2>Files received</h2>
-  {% for r in results %}<div><span class="badge {{ 'success' if r.ok and r.status != 'Needs review' else ('warning' if r.ok else 'error') }}">{{ r.status if r.ok else 'Not kept' }}</span> {{ r.file }}: {{ r.message }}
-  {% if r.ok and r.status == 'Needs review' %} <a href="/files/{{ r.id }}">Review mapping</a>{% endif %}</div>{% endfor %}
+  {% for r in results %}<div><span class="badge {{ 'success' if r.ok else 'error' }}">{{ 'Received' if r.ok else 'Not kept' }}</span> {{ r.file }}: {{ r.message }}</div>{% endfor %}
 </div>
 {% endif %}
 {% if build %}
-<div class="alert {{ 'success' if build.ok else 'error' }}" role="status">
-  <strong>{{ 'Your overview is up to date' if build.ok else 'Your overview was not updated' }}</strong>
-  <span>{{ (build.summary ~ '.') if build.ok else 'It still shows the last good data. ' ~ (build.errors | join('; ')) }}</span>
+<div class="alert {{ 'success' if build.ok else 'warning' }}" role="status">
+  <strong>{{ 'Gold is up to date' if build.ok else 'Gold is updated, but some files could not be read' }}</strong>
+  <span>{{ build.tables }} table{{ 's' if build.tables != 1 }}, {{ '{:,}'.format(build.rows) }} rows. {% if not build.ok %}{{ build.errors | join('; ') }}{% else %}<a href="/">See your data</a> or <a href="/ask">ask a question</a>.{% endif %}</span>
 </div>
 {% endif %}
 
@@ -29,38 +28,21 @@
 </form>
 
 <section style="display:flex;flex-direction:column;gap:12px">
-  <h2>What we can build</h2>
-  <p class="muted">Four datasets are needed for your overview. The others each unlock more.</p>
-  <div class="tablewrap"><table>
-    <thead><tr><th>System</th><th>Dataset</th><th>Unlocks</th><th>Status</th><th></th></tr></thead>
-    <tbody>{% for d in datasets %}
-      <tr><td>{{ d.source }}</td><td>{{ d.label }}</td><td style="font-size:17px">{{ d.unlocks }}</td>
-      <td>{% if d.have %}<span class="badge success">Received</span>{% elif d.required %}<span class="badge warning">Needed</span>{% else %}<span class="badge info">Optional</span>{% endif %}</td>
-      <td><a href="/examples/{{ d.dataset }}" style="font-size:16px">Example</a></td></tr>
-    {% endfor %}</tbody>
-  </table></div>
-  <div class="row">
-    <form method="post" action="/build"><button class="btn" type="submit" {% if not can_build %}disabled style="opacity:.45"{% endif %}>Build my overview</button></form>
-    <span class="muted" style="font-size:18px">
-      {% if not can_build %}Upload a file to start.{% elif review %}{{ review }} file{{ 's' if review != 1 }} still need{{ 's' if review == 1 }} review; the rest can be built now.{% elif missing %}Ready to build what you have sent. For contract figures, also add: {{ missing | join(', ') }}.{% elif false %}{{ review }} file{{ 's' if review != 1 }} still need{{ 's' if review == 1 }} review; the rest can be built now.{% else %}Everything uploaded is understood.{% endif %}
-    </span>
-  </div>
-</section>
-
-<section style="display:flex;flex-direction:column;gap:12px">
   <h2>Your files</h2>
+  <p class="muted">Newest first. Uploading a file with the same name again replaces the earlier copy.</p>
   {% if files %}
   <div class="tablewrap"><table>
-    <thead><tr><th>File</th><th class="num">Rows</th><th>Recognised as</th><th>Status</th><th></th></tr></thead>
+    <thead><tr><th>File</th><th>Gold table</th><th class="num">Rows</th><th>Health</th><th>Uploaded</th><th></th></tr></thead>
     <tbody>{% for f in files %}
-      <tr><td>{{ f.filename }}<br><span class="muted" style="font-size:15px">{{ f.uploaded_at[:16].replace('T', ' ') }} UTC{% if f.method == 'ai' %} · columns matched by AI{% endif %}</span></td>
-      <td class="num">{{ '{:,}'.format(f.rows) }}</td>
-      <td>{{ f.dataset_label }}{% if f.missing_labels %}<br><span style="font-size:15px;color:var(--warning)">Missing: {{ f.missing_labels | join(', ') }}</span>{% endif %}</td>
-      <td><span class="badge {{ 'warning' if f.status == 'Needs review' else ('info' if f.status in ('Ignored', 'Ready') else ('error' if f.status == 'Failed checks' else 'success')) }}">{{ f.status }}</span></td>
-      <td style="white-space:nowrap"><a href="/files/{{ f.id }}">Review</a>
-        <form method="post" action="/files/{{ f.id }}/remove" style="display:inline"><button type="submit" style="background:none;border:0;color:var(--error);font:600 17px var(--font);cursor:pointer;margin-left:8px">Remove</button></form></td></tr>
+      <tr><td>{{ f.filename }}</td>
+      <td>{% if f.table %}<a href="/datasets/{{ f.table }}">{{ f.table }}</a>{% elif f.error %}<span style="color:var(--error)">{{ f.error }}</span>{% else %}Not built yet{% endif %}</td>
+      <td class="num">{{ '{:,}'.format(f.rows) if f.table else '' }}</td>
+      <td>{% if f.table %}<span class="badge {{ 'success' if f.health_score >= 90 else ('warning' if f.health_score >= 70 else 'error') }}">{{ f.health_score | pct }}</span>{% endif %}</td>
+      <td>{{ f.uploaded_at[:16].replace('T', ' ') }} UTC</td>
+      <td><form method="post" action="/files/{{ f.id }}/remove" style="display:inline"><button type="submit" style="background:none;border:0;color:var(--error);font:600 17px var(--font);cursor:pointer">Remove</button></form></td></tr>
     {% endfor %}</tbody>
   </table></div>
+  <form method="post" action="/build"><button class="btn quiet" type="submit">Rebuild gold</button></form>
   {% else %}<p class="muted">No files yet.</p>{% endif %}
 </section>
 {% endblock %}

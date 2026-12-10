@@ -1,12 +1,13 @@
-"""Uploads, mapping and the bronze -> silver -> gold build, one client at a time.
+"""Uploads and the bronze -> gold build, one client at a time.
 
 Each client has its own folder:
-    DATA_ROOT/clients/<client_id>/landing/       every uploaded file, exactly as it arrived (kept)
-    DATA_ROOT/clients/<client_id>/files.json     what each file is and how its columns map to the standard model
-    DATA_ROOT/clients/<client_id>/raw/           the standard files built from the mapped uploads
-    DATA_ROOT/clients/<client_id>/warehouse.duckdb   bronze, silver and gold tables
+    DATA_ROOT/clients/<client_id>/landing/          bronze: every uploaded file, exactly as it arrived
+    DATA_ROOT/clients/<client_id>/files.json        the register: each file, its gold table and its health
+    DATA_ROOT/clients/<client_id>/warehouse.duckdb  gold: one clean table per file, plus gold.data_health
 
-Any CSV is accepted. Gold builds from whatever datasets are mapped; the MINIMUM ones unlock the contract figures.
+Any CSV is accepted. Each file becomes its own gold table in the standard Datore format (see profile.py).
+Uploading a file with the same name again replaces the earlier one. The build runs after every upload or
+removal, into a new file that is only swapped in when it has finished, so screens never show half a build.
 """
 
 import csv
@@ -14,30 +15,18 @@ import io
 import json
 import os
 import re
-import shutil
-import subprocess
-import sys
 import tempfile
 import threading
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from . import config, mapping, normalise
-from .standard_model import DATASETS, MINIMUM, ORDER, STANDARD_FILES
+import duckdb
 
-SOURCES = ["Time & Attendance (T&A)", "People (HR)", "Finance", "Scheduling"]   # Datore's approved order
+from . import config, profile
 
-EXAMPLES = {   # one example row per standard file, for the optional example downloads
-    "clockings": ["7", "JANE SMITH", "HPT-01", "03/11/2026 06:02", "03/11/2026 14:05"],
-    "employees": ["EMP0007", "Jane Smith", "Cleaning Operative", "HPT-01", "13.50", "2024-03-21", "Active"],
-    "absence": ["EMP0007", "2026-11-18", "2026-11-21", "Sickness"],
-    "contracts": ["CON-001", "Harbour Point Estates", "58900", "50200"],
-    "sites": ["HPT-01", "Harbour Point Tower", "CON-001"],
-    "agency_invoices": ["AG-00001", "HPT-01", "2026-11-02", "16", "376.00"],
-    "shifts": ["SH000001", "HPT-01", "2026-11-03", "Early", "06:00", "14:00", "EMP0007", "Direct"],
-}
-
+BUILD_VERSION = "gold-format-1"          # bump when the gold format changes: older builds are rebuilt on view
+RESERVED = {"data_health"}
 _locks: dict[str, threading.Lock] = {}
 
 
@@ -49,10 +38,6 @@ def client_dir(client_id: str) -> Path:
 
 def landing_dir(client_id):
     return client_dir(client_id) / "landing"
-
-
-def raw_dir(client_id):
-    return client_dir(client_id) / "raw"
 
 
 def warehouse_path(client_id):
@@ -72,77 +57,55 @@ def read_files(client_id) -> list[dict]:
 
 def _write_files(client_id, files):
     client_dir(client_id).mkdir(parents=True, exist_ok=True)
-    (client_dir(client_id) / "files.json").write_text(json.dumps(files, indent=1))
+    (client_dir(client_id) / "files.json").write_text(json.dumps(files, indent=1, default=str))
 
 
-def get_file(client_id, file_id):
-    return next((f for f in read_files(client_id) if f["id"] == file_id), None)
+def datasets(client_id) -> list[dict]:
+    """The built gold tables, most recently uploaded first."""
+    return sorted([f for f in read_files(client_id) if f.get("table")], key=lambda f: f["uploaded_at"], reverse=True)
 
 
-def _status(f):
-    if f["dataset"] == "ignore":
-        return "Ignored"
-    if not f["dataset"]:
-        return "Needs review"
-    if mapping.missing_required(f["dataset"], f["mapping"]):
-        return "Needs review"
-    return f.get("built_status") or "Ready"
+def get_dataset(client_id, table):
+    return next((f for f in read_files(client_id) if f.get("table") == table), None)
 
 
 def _read_csv(content: bytes):
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
-        text = content.decode("latin-1")
-    reader = csv.reader(io.StringIO(text))
+        text = content.decode("cp1252", errors="replace")
+    sample = text[:20000]
+    try:
+        dialect = csv.Sniffer().sniff(sample, delimiters=",;\t|")
+    except csv.Error:
+        dialect = csv.excel
+    reader = csv.reader(io.StringIO(text), dialect)
     headers = [h.strip() for h in next(reader, [])]
     rows = [r for r in reader if any(c.strip() for c in r)]
     return headers, rows
 
 
 def save_upload(client_id: str, filename: str, content: bytes) -> dict:
-    """Keeps any CSV as it arrived and suggests how it maps onto the standard model."""
+    """Keeps any CSV exactly as it arrived (bronze). A file with the same name replaces the earlier one."""
     if not filename.lower().endswith(".csv"):
         return {"file": filename, "ok": False, "message": "Only CSV files for now. In Excel: File, Save As, CSV."}
     if len(content) > config.MAX_UPLOAD_BYTES:
         return {"file": filename, "ok": False, "message": "File is over 50 MB."}
     headers, rows = _read_csv(content)
-    if not headers or not any(headers):
+    if not any(headers):
         return {"file": filename, "ok": False, "message": "The file looks empty."}
     file_id = uuid.uuid4().hex[:12]
     landing_dir(client_id).mkdir(parents=True, exist_ok=True)
     (landing_dir(client_id) / f"{file_id}.csv").write_bytes(content)    # never the uploaded name
-    s = mapping.suggest(filename, headers, rows)
-    entry = {"id": file_id, "filename": filename[:120], "uploaded_at": _now(), "rows": len(rows),
-             "headers": headers, "formats": mapping.describe_columns(headers, rows),
-             "dataset": s["dataset"], "mapping": s["mapping"], "method": s["method"], "built_status": None}
     files = read_files(client_id)
-    files.append(entry)
+    replaced = [f for f in files if f["filename"].lower() == filename[:120].lower()]
+    for f in replaced:
+        (landing_dir(client_id) / f"{f['id']}.csv").unlink(missing_ok=True)
+    files = [f for f in files if f not in replaced]
+    files.append({"id": file_id, "filename": filename[:120], "uploaded_at": datetime.now(timezone.utc).isoformat(), "rows_in_file": len(rows)})
     _write_files(client_id, files)
-    st = _status(entry)
-    label = DATASETS[s["dataset"]]["label"] if s["dataset"] else "not recognised yet"
-    if st == "Ready":
-        msg = f"Recognised as {label}."
-    elif s["dataset"]:
-        missing = ", ".join(DATASETS[s["dataset"]]["fields"][f]["label"] for f in s["missing"])
-        msg = f"Looks like {label}, but we could not find: {missing}. Review the mapping."
-    else:
-        msg = "We could not tell what this file is. Review it and choose what it holds."
-    return {"file": filename, "ok": True, "id": file_id, "status": st, "message": msg}
-
-
-def set_mapping(client_id, file_id, dataset, field_map: dict):
-    files = read_files(client_id)
-    for f in files:
-        if f["id"] == file_id:
-            if dataset not in DATASETS and dataset != "ignore":
-                dataset = None
-            f["dataset"] = dataset
-            f["mapping"] = {} if dataset in (None, "ignore") else {
-                k: v for k, v in field_map.items() if k in DATASETS[dataset]["fields"] and v in f["headers"]}
-            f["method"] = "person"
-            f["built_status"] = None
-    _write_files(client_id, files)
+    return {"file": filename, "ok": True, "id": file_id, "replaced": bool(replaced),
+            "message": ("Replaced the earlier copy. " if replaced else "") + f"{len(rows):,} rows received."}
 
 
 def remove_file(client_id, file_id):
@@ -151,152 +114,179 @@ def remove_file(client_id, file_id):
     _write_files(client_id, files)
 
 
-def files_view(client_id):
-    out = []
-    for f in reversed(read_files(client_id)):
-        out.append({**f, "status": _status(f),
-                    "dataset_label": DATASETS[f["dataset"]]["label"] if f["dataset"] in DATASETS else
-                    ("Ignored" if f["dataset"] == "ignore" else "Not recognised"),
-                    "missing_labels": [DATASETS[f["dataset"]]["fields"][m]["label"]
-                                       for m in mapping.missing_required(f["dataset"], f["mapping"])]
-                    if f["dataset"] in DATASETS else []})
-    return out
-
-
-def dataset_status(client_id):
-    """Per standard dataset: is a ready file there, and is it one gold needs."""
-    ready = {}
-    for f in read_files(client_id):
-        if _status(f) not in ("Needs review", "Ignored"):
-            ready.setdefault(f["dataset"], []).append(f)
-    out = []
-    for ds in ORDER:
-        spec = DATASETS[ds]
-        out.append({"dataset": ds, "label": spec["label"], "source": spec["source"], "unlocks": spec["unlocks"],
-                    "required": ds in MINIMUM, "files": len(ready.get(ds, [])), "have": ds in ready})
-    return out
-
-
-def missing_minimum(client_id):
-    return [d["label"] for d in dataset_status(client_id) if d["required"] and not d["have"]]
-
-
-def needs_review(client_id):
-    return [f for f in read_files(client_id) if _status(f) == "Needs review"]
-
-
-def ready_to_build(client_id):
-    """Any one mapped dataset is enough to build: gold shows what that data can answer."""
-    return any(d["have"] for d in dataset_status(client_id))
-
-
 # ---------------- building gold ----------------
 
-def _dbt_executable():
-    candidate = Path(sys.executable).parent / ("dbt.exe" if os.name == "nt" else "dbt")
-    return str(candidate) if candidate.exists() else (shutil.which("dbt") or "dbt")
+def _table_name(filename, taken):
+    base = profile.snake(Path(filename).stem)
+    name, n = base, 2
+    while name in taken or name in RESERVED:
+        name, n = f"{base[:56]}_{n}", n + 1
+    taken.add(name)
+    return name
 
 
-def _profiles_dir() -> Path:
-    """dbt writes small files next to profiles.yml, and the app's code folder may be read-only
-    on Azure, so a copy of the profile lives in the data folder."""
-    d = config.DATA_ROOT / "dbt-profiles"
-    d.mkdir(parents=True, exist_ok=True)
-    shutil.copyfile(config.DBT_DIR / "profiles.yml", d / "profiles.yml")
-    return d
+def _build_one(con, client_id, f, table, workdir):
+    """Bronze file -> one gold table in the standard format. Returns the register entry's new fields."""
+    headers, rows = _read_csv((landing_dir(client_id) / f"{f['id']}.csv").read_bytes())
+    width = len(headers)
+    misaligned = sum(1 for r in rows if len(r) != width)
+    rows = [(r + [""] * width)[:width] for r in rows]
+    cleaned_cols = [[profile.clean(r[i]) for r in rows] for i in range(width)]
 
-
-def _write_standard_files(client_id):
-    """Applies every ready file's mapping and writes one standard file per dataset (empty if none sent)."""
-    rdir = raw_dir(client_id)
-    if rdir.exists():
-        shutil.rmtree(rdir)
-    rdir.mkdir(parents=True)
-    report = []
-    files = read_files(client_id)
-    by_ds = {}
-    for f in files:
-        if _status(f) not in ("Needs review", "Ignored"):
-            by_ds.setdefault(f["dataset"], []).append(f)
-    for ds in STANDARD_FILES:
-        rows, skipped, total = [], 0, 0
-        for f in by_ds.get(ds, []):
-            content = (landing_dir(client_id) / f"{f['id']}.csv").read_bytes()
-            got, bad = normalise.standard_rows(ds, f["mapping"], content)
-            rows += got
-            skipped += bad
-            total += len(got) + bad
-            f["skipped_rows"] = bad
-        normalise.write_standard_file(rdir / STANDARD_FILES[ds][0], ds, rows)
-        if total:
-            src = DATASETS[ds]["source"]
-            prev = next((r for r in report if r[0] == src), None)
-            if prev:
-                prev[2] += skipped
-                prev[3] += total
+    columns, withheld, names = [], [], set()
+    for i, h in enumerate(headers):
+        if not h and not any(cleaned_cols[i]):
+            continue                                            # an unnamed, empty column: nothing to keep
+        if profile.is_personal(h, cleaned_cols[i][:50]):
+            withheld.append(h)
+            continue
+        name = profile.snake(h or f"column_{i + 1}")
+        while name in names:
+            name += "_2"
+        names.add(name)
+        kind = profile.infer_type(h, cleaned_cols[i])
+        parse = profile.PARSE[kind]
+        values, bad, filled = [], 0, 0
+        for v in cleaned_cols[i]:
+            if v is None:
+                values.append(None)
+                continue
+            p = parse(v)
+            if p is None:
+                bad += 1
             else:
-                report.append([src, "Rows we could not read (bad dates or amounts)", skipped, total])
-    with open(rdir / "_load_report.csv", "w", newline="") as fh:
+                filled += 1
+            values.append(p)
+        standardised = 0
+        if kind == "text" and not profile.ID_LIKE.search(profile.words(h)):
+            # one spelling per value: "active", "ACTIVE" and "Active" become the most common form
+            counts = {}
+            for v in values:
+                if v is not None:
+                    counts.setdefault(v.lower(), {}).setdefault(v, 0)
+                    counts[v.lower()][v] += 1
+            best = {k: max(forms, key=forms.get) for k, forms in counts.items() if len(forms) > 1}
+            if best:
+                for j, v in enumerate(values):
+                    if v is not None and v.lower() in best and v != best[v.lower()]:
+                        values[j] = best[v.lower()]
+                        standardised += 1
+        columns.append({"name": name, "source": h, "type": kind, "values": values, "bad": bad, "filled": filled,
+                        "standardised": standardised})
+
+    # exact duplicate rows (after cleaning) are removed
+    seen, keep_rows, dups = set(), [], 0
+    for r in range(len(rows)):
+        key = tuple(c["values"][r] for c in columns)
+        if key in seen:
+            dups += 1
+            continue
+        seen.add(key)
+        keep_rows.append(r)
+
+    path = Path(workdir) / f"{table}.csv"
+    with open(path, "w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["source_system", "check_name", "issue_count", "total_records"])
-        w.writerows(report)
-    _write_files(client_id, files)
+        w.writerow([c["name"] for c in columns])
+        for r in keep_rows:
+            w.writerow([profile.to_csv_value(c["type"], c["values"][r]) for c in columns])
+    if columns:
+        spec = "{" + ", ".join(f"'{c['name']}': '{profile.DUCK[c['type']]}'" for c in columns) + "}"
+        con.execute(f"""create table gold."{table}" as select * from read_csv('{path.as_posix()}', header=true,
+                        columns={spec}, nullstr='', quote='"', escape='"', delim=',')""")
+    else:
+        con.execute(f'create table gold."{table}" (no_columns varchar)')
+
+    # profile each column from the loaded table
+    n = len(keep_rows)
+    for c in columns:
+        q = f'"{c["name"]}"'
+        distinct, lo, hi = con.execute(f'select count(distinct {q}), min({q}), max({q}) from gold."{table}"').fetchone()
+        c["distinct"] = distinct
+        if c["type"] in ("integer", "decimal", "money", "percent", "date", "timestamp", "time"):
+            c["min"], c["max"] = lo, hi
+        if c["type"] in ("text", "boolean") and 0 < distinct <= 15 and not profile.ID_LIKE.search(profile.words(c["source"])):
+            c["top"] = con.execute(f'select {q}, count(*) from gold."{table}" where {q} is not null '
+                                   f'group by 1 order by 2 desc limit 15').fetchall()
+        c["filled_in_gold"] = con.execute(f'select count({q}) from gold."{table}"').fetchone()[0]
+        del c["values"]
+
+    # data health: how well this table meets the gold standard
+    read = len(rows)
+    cells = n * len(columns)
+    typed_cells = sum(c["filled"] + c["bad"] for c in columns if c["type"] != "text")
+    bad_cells = sum(c["bad"] for c in columns)
+    empty_cells = sum(n - c["filled_in_gold"] for c in columns)
+    checks = [
+        ("Rows with the wrong number of columns", misaligned, read),
+        ("Duplicate rows removed", dups, read),
+        ("Values that did not fit their column's type (left empty)", bad_cells, typed_cells),
+        ("Empty values", empty_cells, cells),
+    ]
+    id_col = next((c for c in columns if profile.ID_LIKE.search(profile.words(c["source"]))
+                   and c["type"] in ("text", "integer") and n and c["distinct"] > 0.5 * n), None)
+    if id_col:
+        repeated = con.execute(f'select coalesce(sum(k - 1), 0) from (select count(*) as k from gold."{table}" '
+                               f'where "{id_col["name"]}" is not null group by "{id_col["name"]}" having count(*) > 1)').fetchone()[0]
+        checks.append((f"Repeated values in the ID column {id_col['name']}", int(repeated), n))
+    health = [{"check": name, "issues": int(i), "total": int(t),
+               "health_pct": round(100 * (1 - i / t), 1) if t else 100.0} for name, i, t in checks if t]
+    score = round(sum(h["health_pct"] for h in health) / len(health), 1) if health else 100.0
+    return {"table": table, "rows": n, "columns": columns, "withheld": withheld, "health": health,
+            "health_score": score, "built_at": _now()}
 
 
 def build(client_id: str) -> dict:
-    """Maps the uploads to the standard model, then runs bronze -> silver -> gold and every data test.
-
-    Builds into a new file and only swaps it in when every test passes, so screens never
-    show half-built or failed data.
-    """
-    if not ready_to_build(client_id):
-        return {"ok": False, "summary": "", "errors": ["Nothing to build yet: upload a file, and check it on Review if it needs it."]}
+    """Bronze -> gold for every file the client has sent."""
     lock = _locks.setdefault(client_id, threading.Lock())
     with lock:
         cdir = client_dir(client_id)
-        _write_standard_files(client_id)
+        cdir.mkdir(parents=True, exist_ok=True)
+        files = read_files(client_id)
         tmp = cdir / "warehouse.building.duckdb"
         tmp.unlink(missing_ok=True)
-        env = {**os.environ, "DATORE_WAREHOUSE": str(tmp), "DBT_LOG_PATH": str(cdir / "dbt-logs"),
-               "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"}
-        dbt_vars = json.dumps({"client_id": client_id, "raw_path": str(raw_dir(client_id))})
-        cmd = [_dbt_executable(), "--no-use-colors", "build", "--profiles-dir", str(_profiles_dir()), "--vars", dbt_vars,
-               "--target-path", str(cdir / "dbt-target")]
-        proc = subprocess.run(cmd, cwd=config.DBT_DIR, env=env, capture_output=True, text=True, timeout=600)
-        ok = proc.returncode == 0
-        tests = re.search(r"PASS=(\d+) WARN=(\d+) ERROR=(\d+).*?TOTAL=(\d+)", proc.stdout)
-        summary = ""
-        if tests:
-            passed, warned, failed, total = (int(x) for x in tests.groups())
-            summary = (f"all {total} data checks passed" if ok and not warned
-                       else f"{total - warned} of {total} data checks passed, {warned} to look at (unusual margins)"
-                       if ok else f"{failed} of {total} checks failed")
-        if ok:
-            os.replace(tmp, warehouse_path(client_id))
-        else:
-            tmp.unlink(missing_ok=True)
-        files = read_files(client_id)
-        for f in files:
-            if _status({**f, "built_status": None}) == "Ready":
-                bad = f.get("skipped_rows") or 0
-                f["built_status"] = ("In your overview" + (f" ({bad:,} unreadable rows skipped)" if bad else "")
-                                     if ok else "Failed checks")
+        con = duckdb.connect(str(tmp))
+        errors, taken = [], set()
+        try:
+            con.execute("create schema gold")
+            with tempfile.TemporaryDirectory() as work:
+                for f in sorted(files, key=lambda x: x["uploaded_at"]):
+                    for k in ("table", "rows", "columns", "withheld", "health", "health_score", "built_at", "error"):
+                        f.pop(k, None)
+                    table = _table_name(f["filename"], taken)
+                    try:
+                        f.update(_build_one(con, client_id, f, table, work))
+                    except Exception as e:      # one unreadable file must not stop the others
+                        con.execute(f'drop table if exists gold."{table}"')
+                        f["error"] = f"Could not be read ({type(e).__name__}): {str(e)[:200]}"
+                        errors.append(f"{f['filename']}: {f['error']}")
+            con.execute("create table gold.data_health (dataset varchar, file_name varchar, check_name varchar, "
+                        "issue_count bigint, total_records bigint, health_pct double)")
+            rows = [(f["table"], f["filename"], h["check"], h["issues"], h["total"], h["health_pct"])
+                    for f in files if f.get("table") for h in f["health"]]
+            if rows:
+                con.executemany("insert into gold.data_health values (?, ?, ?, ?, ?, ?)", rows)
+        finally:
+            con.close()
+        os.replace(tmp, warehouse_path(client_id))
         _write_files(client_id, files)
-        errors = [re.sub(r"^\S*\d\d:\d\d:\d\d\s+", "", l.strip()) for l in proc.stdout.splitlines()
-                  if "ERROR" in l or "FAIL " in l][:8]
-        return {"ok": ok, "summary": summary, "errors": errors}
+        (cdir / "build_version").write_text(BUILD_VERSION)
+        built = [f for f in files if f.get("table")]
+        return {"ok": not errors, "tables": len(built), "rows": sum(f["rows"] for f in built), "errors": errors}
 
 
-def example_csv(dataset: str) -> str:
-    out = io.StringIO()
-    w = csv.writer(out)
-    w.writerow(STANDARD_FILES[dataset][1])
-    w.writerow(EXAMPLES[dataset])
-    return out.getvalue()
+def ensure_built(client_id):
+    """Builds if there are files but no current build (a new deploy, or a build from an older format)."""
+    if not read_files(client_id):
+        return
+    v = client_dir(client_id) / "build_version"
+    if not warehouse_path(client_id).exists() or not v.exists() or v.read_text() != BUILD_VERSION:
+        build(client_id)
 
 
 def load_sample_data(client_id: str) -> dict:
     """Fills a demo client with the synthetic Northgate exports, through the normal upload path, and builds it."""
+    import sys
     sys.path.insert(0, str(config.REPO_ROOT / "data_gen"))
     import generate  # noqa: E402  (data_gen/generate.py)
     for f in read_files(client_id):
