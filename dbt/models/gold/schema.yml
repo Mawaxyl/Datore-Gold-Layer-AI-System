@@ -17,3 +17,11 @@ models:
             columns: [client_id, site_code, month]
   - name: gold_data_health
     description: "What silver found and fixed, as a health score per check."
+  - name: gold_employees
+    description: "Standard Datore model: one row per employee (no names), with status_group Active / Inactive / Not stated / Other."
+    tests:
+      - dbt_utils_free_unique_combo:
+          arguments:
+            columns: [client_id, employee_id]
+  - name: gold_absence_days
+    description: "Standard Datore model: one row per person per day absent."

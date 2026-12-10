@@ -70,11 +70,11 @@ def test_upload_accepts_any_csv_and_flags_what_it_cannot_use(client):
     pw, _ = test_admin_sets_up_two_clients_and_users.passwords
     c = TestClient(client.app)
     login(c, "ops@northgate.example", pw)
-    userlist = b"User ID,Email,Last Login\n101,a@x.example,2026-12-01\n"
+    userlist = b"Email,Last Login\na@x.example,2026-12-01\n"
     page = c.post("/upload", files=[("files", ("db_userlist_2026-12-08.csv", userlist, "text/csv")),
                                     ("files", ("notes.txt", b"hello", "text/plain"))]).text
     assert "Only CSV files" in page
-    assert "Needs review" in page and "Hourly pay rate" in page        # kept, with what it lacks named
+    assert "Needs review" in page and "Employee ID" in page        # kept, with what it lacks named
     assert c.get("/examples/absence").text.startswith("employee_id,absence_start,absence_end,reason")
 
 
@@ -241,4 +241,41 @@ def test_converter_reads_common_formats_and_refuses_nonsense():
     assert n.cover_type("Agency staff", "") == "Agency" and n.cover_type("", "EMP1") == "Direct"
     rows, skipped = n.standard_rows("employees", {"employee_id": "id", "hourly_rate": "rate"},
                                     b"id,rate\nE1,13.50\nE2,\"15,10\"\nE3,\n")
-    assert [r[0] for r in rows] == ["E1"] and skipped == 2     # 1,510 an hour and a blank are refused
+    assert [r[0] for r in rows] == ["E1", "E3"] and skipped == 1     # 1,510 an hour is refused; no rate is kept blank
+
+
+def test_a_user_list_alone_builds_people_figures_and_the_ai_can_use_them(client):
+    """A client who sends only an employee list still gets an overview, a health page and answers."""
+    login(client, "admin@test.local", "admin-pass-123")
+    client.post("/admin/clients", data={"name": "People Only Ltd"})
+    page = client.post("/admin/users", data={"client_id": "people-only-ltd", "email": "hr@peopleonly.example"}).text
+    pw = re.search(r"One-time password: (\S+)", page).group(1)
+    client.post("/logout")
+    c = TestClient(client.app)
+    login(c, "hr@peopleonly.example", pw)
+    assert "Nothing has been built yet" in c.get("/health").text
+    rows = ["User ID,Full Name,Job Title,Status,Created"] + [
+        f"{i},Person {i},{'Cleaner' if i % 3 else 'Supervisor'},{'Active' if i % 4 else 'Inactive'},01/02/2025"
+        for i in range(1, 41)] + ["41,Person 41,Cleaner,,01/02/2025"]
+    page = c.post("/upload", files=[("files", ("db_userlist_2026-12-08.csv", "\n".join(rows).encode(), "text/csv"))]).text
+    assert "People (HR): employees" in page and "In your overview" in page
+    overview = c.get("/").text
+    assert "People on the list" in overview and ">41<" in overview and ">30<" in overview and ">10<" in overview
+    assert "Add more to see contract figures" in overview
+    health = c.get("/health").text
+    assert "db_userlist_2026-12-08.csv" in health and "Nothing has been built" not in health
+    from app import agent, gold
+    facts = agent.data_facts("people-only-ltd")
+    assert "Employees by status_group: Active: 30; Inactive: 10; Not stated: 1" in facts
+    assert "gold.gold_contract_month: 0" in facts
+    _, out = gold.query("people-only-ltd", "select count(*) from gold.gold_employees where status_group = 'Active'")
+    assert out[0][0] == 30
+    assert "Person" not in str(gold.query("people-only-ltd", "select * from gold.gold_employees")[1])   # no names in gold
+
+
+def test_health_page_for_a_built_client(client):
+    pw, _ = test_admin_sets_up_two_clients_and_users.passwords
+    c = TestClient(client.app)
+    login(c, "ops@northgate.example", pw)
+    page = c.get("/health").text
+    assert "Checks on your last build" in page and "Time &amp; Attendance (T&amp;A)" in page

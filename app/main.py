@@ -183,6 +183,19 @@ def overview(request: Request):
     return page(request, "overview.html", user, client, data=data, nav="overview")
 
 
+@app.get("/health", response_class=HTMLResponse)
+def health_page(request: Request):
+    user, client = client_context(request)
+    if not user:
+        return login_redirect()
+    if not client:
+        return RedirectResponse("/admin", status_code=303)
+    cid = client["client_id"]
+    checks = gold.health(cid) if gold.has_data(cid) else []
+    return page(request, "health.html", user, client, nav="health", checks=checks, built=gold.has_data(cid),
+                files=pipeline.files_view(cid))
+
+
 @app.get("/upload", response_class=HTMLResponse)
 def upload_form(request: Request):
     user, client = client_context(request)
@@ -194,6 +207,7 @@ def upload_form(request: Request):
     return page(request, "upload.html", user, client, nav="upload",
                 datasets=pipeline.dataset_status(cid), files=pipeline.files_view(cid),
                 missing=pipeline.missing_minimum(cid), review=len(pipeline.needs_review(cid)),
+                can_build=pipeline.ready_to_build(cid),
                 results=request.session.pop("upload_results", None), build=request.session.pop("build", None))
 
 
@@ -214,7 +228,7 @@ async def upload(request: Request, files: list[UploadFile] = File(...)):
         r = pipeline.save_upload(cid, f.filename or "file", content)
         results.append({k: r.get(k) for k in ("file", "ok", "message", "status", "id")})
     request.session["upload_results"] = results
-    # Build straight away when everything uploaded was understood and the minimum is there.
+    # Build straight away when everything uploaded was understood.
     if any(r["ok"] for r in results) and pipeline.ready_to_build(cid) and not pipeline.needs_review(cid):
         _build_into_session(request, cid)
     return RedirectResponse("/upload", status_code=303)

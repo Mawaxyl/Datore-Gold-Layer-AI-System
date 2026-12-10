@@ -1,64 +1,110 @@
 {% extends "base.html" %}
 {% block title %}Overview{% endblock %}
 {% block main %}
-{% if not data %}
+{% set cv = data.contracts_view if data else None %}
+{% set pp = data.people if data else None %}
+{% if not cv and not pp %}
 <div class="empty">
   <h1>Overview</h1>
+  {% if data %}
+  <p class="lede">Your files are built, but none of them hold employee or contract figures yet. Check how each file was recognised on the Upload page, or see what we found on Data health.</p>
+  <div style="display:flex;gap:12px;flex-wrap:wrap"><a class="btn" href="/upload">Upload data</a><a class="btn quiet" href="/health">Data health</a></div>
+  {% else %}
   <p class="lede">No data yet. Upload your Time &amp; Attendance (T&amp;A), People, Finance and Scheduling exports to see every contract here, from one source of truth.</p>
   <a class="btn" href="/upload">Upload data</a>
+  {% endif %}
 </div>
 {% else %}
 <header style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px">
   <div style="display:flex;flex-direction:column;gap:8px">
     <h1>Overview</h1>
-    <p class="lede">{{ data.latest.strftime('%B %Y') }}{% if data.prev %}, compared with {{ data.prev.strftime('%B') }}{% endif %}{% if client.is_demo %}  |  Illustrative data{% endif %}</p>
+    <p class="lede">{% if cv %}{{ cv.latest.strftime('%B %Y') }}{% if cv.prev %}, compared with {{ cv.prev.strftime('%B') }}{% endif %}{% else %}From your People (HR) data{% endif %}{% if client.is_demo %}  |  Illustrative data{% endif %}</p>
   </div>
-  <a class="btn" href="/ask">Ask about this month</a>
+  <a class="btn" href="/ask">Ask your data</a>
 </header>
 
-{% if data.jump %}
+{% if cv and cv.jump %}
 <div class="alert warning" role="status">
-  <strong>Agency spend rose sharply on {{ data.jump.client_name }}</strong>
-  <span>{{ data.jump.agency_labour_gbp | money }} this month against {{ data.jump.prev_agency | money }} last month.{% if data.worst_site %} Absence at {{ data.worst_site.site_name }} rose to {{ data.worst_site.now | pct }}.{% endif %}</span>
+  <strong>Agency spend rose sharply on {{ cv.jump.client_name }}</strong>
+  <span>{{ cv.jump.agency_labour_gbp | money }} this month against {{ cv.jump.prev_agency | money }} last month.{% if cv.worst_site %} Absence at {{ cv.worst_site.site_name }} rose to {{ cv.worst_site.now | pct }}.{% endif %}</span>
 </div>
 {% endif %}
 
 <div class="grid4">
-  <div class="card metric"><div class="label">Agency spend, all contracts</div><div class="value">{{ data.agency_now | money }}</div>
-    <div class="ctx">{% if data.agency_prev %}vs {{ data.agency_prev | money }} last month{% endif %}</div>
-    {% if data.agency_prev and data.agency_now > data.agency_prev * 1.1 %}<span class="badge warning">Over last month</span>{% else %}<span class="badge success">In line</span>{% endif %}</div>
-  <div class="card metric"><div class="label">Labour margin, all contracts</div><div class="value">{{ data.margin_now | pct }}</div>
-    <div class="ctx">{% if data.margin_prev %}vs {{ data.margin_prev | pct }} last month{% endif %}</div></div>
-  {% if data.worst_site %}
-  <div class="card metric"><div class="label">Absence, {{ data.worst_site.site_name }}</div><div class="value">{{ data.worst_site.now | pct }}</div>
-    <div class="ctx">vs {{ data.worst_site.before | pct }} last month</div>
-    {% if data.worst_site.now > 10 %}<span class="badge error">Needs attention</span>{% endif %}</div>
+  {% if cv %}
+  <div class="card metric"><div class="label">Agency spend, all contracts</div><div class="value">{{ cv.agency_now | money }}</div>
+    <div class="ctx">{% if cv.agency_prev %}vs {{ cv.agency_prev | money }} last month{% endif %}</div>
+    {% if cv.agency_prev and cv.agency_now > cv.agency_prev * 1.1 %}<span class="badge warning">Over last month</span>{% else %}<span class="badge success">In line</span>{% endif %}</div>
+  <div class="card metric"><div class="label">Labour margin, all contracts</div><div class="value">{{ cv.margin_now | pct }}</div>
+    <div class="ctx">{% if cv.margin_prev %}vs {{ cv.margin_prev | pct }} last month{% endif %}</div></div>
+  {% if cv.worst_site %}
+  <div class="card metric"><div class="label">Absence, {{ cv.worst_site.site_name }}</div><div class="value">{{ cv.worst_site.now | pct }}</div>
+    <div class="ctx">vs {{ cv.worst_site.before | pct }} last month</div>
+    {% if cv.worst_site.now > 10 %}<span class="badge error">Needs attention</span>{% endif %}</div>
   {% endif %}
+  {% else %}
+  <div class="card metric"><div class="label">People on the list</div><div class="value">{{ '{:,}'.format(pp.total) }}</div>
+    <div class="ctx">From your latest People (HR) upload</div></div>
+  <div class="card metric"><div class="label">Active</div><div class="value">{{ '{:,}'.format(pp.active) }}</div>
+    <div class="ctx">{{ (100 * pp.active / pp.total) | pct }} of the list</div></div>
+  <div class="card metric"><div class="label">Inactive or leavers</div><div class="value">{{ '{:,}'.format(pp.inactive) }}</div>
+    <div class="ctx">{% if pp.other %}{{ '{:,}'.format(pp.other) }} more with no clear status{% else %}Every status recognised{% endif %}</div>
+    {% if pp.other %}<span class="badge warning">Check statuses</span>{% endif %}</div>
+  {% endif %}
+  {% if data.health_avg is not none %}
   <div class="card metric"><div class="label">Data health</div><div class="value">{{ data.health_avg | pct }}</div>
     <div class="ctx">Average of {{ data.health | length }} checks</div>
     {% if data.health_low %}<span class="badge warning">{{ data.health_low }} below 80%</span>{% else %}<span class="badge success">All above 80%</span>{% endif %}</div>
+  {% endif %}
 </div>
 
+{% if cv %}
 <section style="display:flex;flex-direction:column;gap:12px">
   <h2>Contracts this month</h2>
   <div class="tablewrap"><table>
-    <caption>Revenue, labour and margin by contract, {{ data.latest.strftime('%b %Y') }}</caption>
+    <caption>Revenue, labour and margin by contract, {{ cv.latest.strftime('%b %Y') }}</caption>
     <thead><tr><th>Contract</th><th class="num">Revenue</th><th class="num">Labour</th><th class="num">Of which agency</th><th class="num">Margin</th><th>Against labour budget</th></tr></thead>
-    <tbody>{% for c in data.contracts %}
+    <tbody>{% for c in cv.contracts %}
       <tr><td>{{ c.client_name }}</td><td class="num">{{ c.revenue_gbp | money }}</td><td class="num">{{ c.total_labour_gbp | money }}</td>
       <td class="num">{{ c.agency_labour_gbp | money }}</td><td class="num">{{ c.labour_margin_pct | pct }}</td>
-      <td>{% if c.budget_variance_gbp < 0 %}{{ (-c.budget_variance_gbp) | money }} over{% else %}{{ c.budget_variance_gbp | money }} under{% endif %}</td></tr>
+      <td>{% if c.budget_variance_gbp is none %}No budget sent{% elif c.budget_variance_gbp < 0 %}{{ (-c.budget_variance_gbp) | money }} over{% else %}{{ c.budget_variance_gbp | money }} under{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
 </section>
+{% endif %}
 
-<section id="health" style="display:flex;flex-direction:column;gap:12px">
-  <h2>Data health</h2>
-  <p class="muted">What we found and fixed in your last upload.</p>
-  <div class="tablewrap"><table>
-    <thead><tr><th>Source</th><th>Check</th><th class="num">Records affected</th><th class="num">Health</th></tr></thead>
-    <tbody>{% for h in data.health %}<tr><td>{{ h.source_system }}</td><td>{{ h.check_name }}</td><td class="num">{{ '{:,}'.format(h.issue_count) }}</td><td class="num">{{ h.health_pct | pct }}</td></tr>{% endfor %}</tbody>
-  </table></div>
+{% if pp %}
+<section style="display:flex;flex-direction:column;gap:12px">
+  <h2>People</h2>
+  {% if cv %}<p class="muted">{{ '{:,}'.format(pp.active) }} active and {{ '{:,}'.format(pp.inactive) }} inactive or leavers, of {{ '{:,}'.format(pp.total) }} on the list.</p>{% endif %}
+  <div class="grid2" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:16px">
+    <div class="tablewrap"><table>
+      <caption>By status</caption>
+      <thead><tr><th>Status</th><th class="num">People</th></tr></thead>
+      <tbody>{% for s in pp.status %}<tr><td>{{ s.status_group }}</td><td class="num">{{ '{:,}'.format(s.people) }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% if pp.roles %}
+    <div class="tablewrap"><table>
+      <caption>Largest roles</caption>
+      <thead><tr><th>Role</th><th class="num">Active</th><th class="num">All</th></tr></thead>
+      <tbody>{% for r in pp.roles %}<tr><td>{{ r.job_title }}</td><td class="num">{{ '{:,}'.format(r.active) }}</td><td class="num">{{ '{:,}'.format(r.people) }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% elif pp.sites %}
+    <div class="tablewrap"><table>
+      <caption>By home site</caption>
+      <thead><tr><th>Site</th><th class="num">Active</th><th class="num">All</th></tr></thead>
+      <tbody>{% for r in pp.sites %}<tr><td>{{ r.site }}</td><td class="num">{{ '{:,}'.format(r.active) }}</td><td class="num">{{ '{:,}'.format(r.people) }}</td></tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+  </div>
 </section>
+{% endif %}
+
+{% if not cv %}
+<div class="alert info" role="status">
+  <strong>Add more to see contract figures</strong>
+  <span>Revenue, labour cost and margin per contract need Time &amp; Attendance (T&amp;A) clockings, Finance contracts and the sites and contracts link. <a href="/upload">See what we can build</a>.</span>
+</div>
+{% endif %}
 {% endif %}
 {% endblock %}

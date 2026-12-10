@@ -4,30 +4,33 @@ Every uploaded file is kept exactly as it arrived (bronze). Each file is then ma
 standard datasets below, column by column; the mapping is the only client-specific part. Once mapped,
 every client goes through the same cleaning (silver) and lands in the same gold tables.
 
-To build gold a client needs the MINIMUM datasets. The others are optional and each unlocks more.
+Gold builds from whatever datasets a client has sent. The MINIMUM datasets together give the full contract
+overview (revenue, labour cost, margin); each of the others unlocks more.
 """
 
 DATASETS = {
     "employees": {
         "label": "People (HR): employees",
         "source": "People (HR)",
-        "unlocks": "Labour cost per hour worked, absence by site",
+        "unlocks": "Headcount, active and leavers, roles by site; with pay rates, labour cost",
         "fields": {
             "employee_id": {"label": "Employee ID / payroll number", "required": True,
                             "synonyms": ["employee id", "employee number", "employee no", "emp id", "emp no",
                                          "staff id", "staff number", "staff no", "payroll id", "payroll number",
-                                         "payroll no", "person id", "worker id", "id"]},
+                                         "payroll no", "person id", "worker id", "id", "user id", "user number", "user no"]},
             "full_name": {"label": "Name", "required": False,
                           "synonyms": ["full name", "name", "employee name", "staff name", "display name"]},
             "job_title": {"label": "Job title / role", "required": False,
                           "synonyms": ["job title", "role", "position", "job", "grade"]},
             "base_site": {"label": "Home site", "required": False,
                           "synonyms": ["base site", "home site", "site", "site code", "location", "primary site", "branch"]},
-            "hourly_rate": {"label": "Hourly pay rate (£)", "required": True,
+            "hourly_rate": {"label": "Hourly pay rate (£)", "required": False,
                             "synonyms": ["hourly rate", "rate", "pay rate", "hourly pay", "rate per hour", "base rate", "wage rate"]},
             "start_date": {"label": "Start date", "required": False,
                            "synonyms": ["start date", "date started", "joined", "hire date", "employment start"]},
-            "status": {"label": "Status", "required": False, "synonyms": ["status", "employment status", "active"]},
+            "status": {"label": "Status (active, leaver…)", "required": False,
+                       "synonyms": ["status", "employment status", "active", "is active", "enabled", "user status",
+                                    "account status", "employee status"]},
         },
     },
     "clockings": {

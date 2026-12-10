@@ -6,15 +6,15 @@ The definition lives in `app/standard_model.py`; this page is generated from it.
 
 ## What gold needs
 
-**Minimum to build gold:** People (HR): employees, Time & Attendance (T&A): clockings, Finance: sites and contracts link, Finance: contracts. The other datasets are optional and each unlocks more metrics.
+**Gold builds from whatever you send.** Any one dataset is enough to build and to ask the AI about it (for example, an employee list alone gives headcount, active and leavers). **For contract figures** (revenue, labour cost, margin) you need People (HR): employees, Time & Attendance (T&A): clockings, Finance: sites and contracts link, and Finance: contracts.
 
 | System | Dataset | Needed? | Unlocks |
 |---|---|---|---|
-| Time & Attendance (T&A) | Time & Attendance (T&A): clockings | Yes | Hours actually worked and direct labour cost |
-| People (HR) | People (HR): employees | Yes | Labour cost per hour worked, absence by site |
+| Time & Attendance (T&A) | Time & Attendance (T&A): clockings | For contract figures | Hours actually worked and direct labour cost |
+| People (HR) | People (HR): employees | For contract figures | Headcount, active and leavers, roles by site; with pay rates, labour cost |
 | People (HR) | People (HR): absence | Optional | Absence rate by site |
-| Finance | Finance: contracts | Yes | Revenue, labour margin and budget variance per contract |
-| Finance | Finance: sites and contracts link | Yes | Links every site to its contract (needed for any contract figure) |
+| Finance | Finance: contracts | For contract figures | Revenue, labour margin and budget variance per contract |
+| Finance | Finance: sites and contracts link | For contract figures | Links every site to its contract (needed for any contract figure) |
 | Finance | Finance: agency invoices | Optional | Agency spend per contract |
 | Scheduling | Scheduling: shifts | Optional | Shift cover, fill rate and agency share of shifts |
 
@@ -33,13 +33,13 @@ The definition lives in `app/standard_model.py`; this page is generated from it.
 
 | Field | Required | Column names we recognise |
 |---|---|---|
-| Employee ID / payroll number (`employee_id`) | Yes | employee id, employee number, employee no, emp id, emp no, staff id, staff number, staff no, payroll id, payroll number, payroll no, person id, worker id, id |
+| Employee ID / payroll number (`employee_id`) | Yes | employee id, employee number, employee no, emp id, emp no, staff id, staff number, staff no, payroll id, payroll number, payroll no, person id, worker id, id, user id, user number, user no |
 | Name (`full_name`) | No | full name, name, employee name, staff name, display name |
 | Job title / role (`job_title`) | No | job title, role, position, job, grade |
 | Home site (`base_site`) | No | base site, home site, site, site code, location, primary site, branch |
-| Hourly pay rate (£) (`hourly_rate`) | Yes | hourly rate, rate, pay rate, hourly pay, rate per hour, base rate, wage rate |
+| Hourly pay rate (£) (`hourly_rate`) | No (needed for labour cost) | hourly rate, rate, pay rate, hourly pay, rate per hour, base rate, wage rate |
 | Start date (`start_date`) | No | start date, date started, joined, hire date, employment start |
-| Status (`status`) | No | status, employment status, active |
+| Status (active, leaver…) (`status`) | No | status, employment status, active, is active, enabled, user status, account status, employee status |
 
 ## People (HR): absence
 

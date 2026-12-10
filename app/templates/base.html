@@ -17,7 +17,7 @@
     <div class="nav">
       <a href="/" {% if nav == 'overview' %}aria-current="page"{% endif %}>Overview</a>
       <a href="/upload" {% if nav == 'upload' %}aria-current="page"{% endif %}>Upload data</a>
-      <a href="/#health">Data health</a>
+      <a href="/health" {% if nav == 'health' %}aria-current="page"{% endif %}>Data health</a>
       <a href="/ask" {% if nav == 'ask' %}aria-current="page"{% endif %}>Ask your data</a>
     </div>
     {% endif %}

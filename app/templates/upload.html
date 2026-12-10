@@ -40,9 +40,9 @@
     {% endfor %}</tbody>
   </table></div>
   <div class="row">
-    <form method="post" action="/build"><button class="btn" type="submit" {% if missing %}disabled style="opacity:.45"{% endif %}>Build my overview</button></form>
+    <form method="post" action="/build"><button class="btn" type="submit" {% if not can_build %}disabled style="opacity:.45"{% endif %}>Build my overview</button></form>
     <span class="muted" style="font-size:18px">
-      {% if missing %}Still needed: {{ missing | join(', ') }}.{% elif review %}{{ review }} file{{ 's' if review != 1 }} still need{{ 's' if review == 1 }} review; the rest can be built now.{% else %}Everything uploaded is understood.{% endif %}
+      {% if not can_build %}Upload a file to start.{% elif review %}{{ review }} file{{ 's' if review != 1 }} still need{{ 's' if review == 1 }} review; the rest can be built now.{% elif missing %}Ready to build what you have sent. For contract figures, also add: {{ missing | join(', ') }}.{% elif false %}{{ review }} file{{ 's' if review != 1 }} still need{{ 's' if review == 1 }} review; the rest can be built now.{% else %}Everything uploaded is understood.{% endif %}
     </span>
   </div>
 </section>

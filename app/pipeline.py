@@ -6,7 +6,7 @@ Each client has its own folder:
     DATA_ROOT/clients/<client_id>/raw/           the standard files built from the mapped uploads
     DATA_ROOT/clients/<client_id>/warehouse.duckdb   bronze, silver and gold tables
 
-Any CSV is accepted. Gold is built once the minimum datasets are mapped (see standard_model.MINIMUM).
+Any CSV is accepted. Gold builds from whatever datasets are mapped; the MINIMUM ones unlock the contract figures.
 """
 
 import csv
@@ -186,7 +186,8 @@ def needs_review(client_id):
 
 
 def ready_to_build(client_id):
-    return not missing_minimum(client_id)
+    """Any one mapped dataset is enough to build: gold shows what that data can answer."""
+    return any(d["have"] for d in dataset_status(client_id))
 
 
 # ---------------- building gold ----------------
@@ -249,7 +250,7 @@ def build(client_id: str) -> dict:
     show half-built or failed data.
     """
     if not ready_to_build(client_id):
-        return {"ok": False, "summary": "", "errors": ["Still needed: " + ", ".join(missing_minimum(client_id))]}
+        return {"ok": False, "summary": "", "errors": ["Nothing to build yet: upload a file, and check it on Review if it needs it."]}
     lock = _locks.setdefault(client_id, threading.Lock())
     with lock:
         cdir = client_dir(client_id)

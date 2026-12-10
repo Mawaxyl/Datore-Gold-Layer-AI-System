@@ -123,12 +123,15 @@ def _convert(ds, g, n):
         fmt = "%d/%m/%Y %H:%M"
         return [ref, g("employee_name"), site, cin.strftime(fmt), cout.strftime(fmt) if cout else ""]
     if ds == "employees":
-        eid, rate = g("employee_id"), parse_money(g("hourly_rate"))
-        if not eid or rate is None or not (1 <= rate <= 300):     # a rate outside £1-£300 an hour is a misread
+        eid, rate_text = g("employee_id"), g("hourly_rate")
+        rate = parse_money(rate_text) if rate_text else None
+        if not eid:
+            return None
+        if rate_text and (rate is None or not (1 <= rate <= 300)):   # a rate outside £1-£300 an hour is a misread
             return None
         sd = parse_date(g("start_date"))
-        return [eid, g("full_name"), g("job_title"), g("base_site"), f"{rate:.2f}", sd.isoformat() if sd else "",
-                g("status") or "Active"]
+        return [eid, g("full_name"), g("job_title"), g("base_site"), f"{rate:.2f}" if rate is not None else "",
+                sd.isoformat() if sd else "", g("status")]
     if ds == "absence":
         eid, a = g("employee_id"), parse_date(g("absence_start"))
         if not (eid and a):

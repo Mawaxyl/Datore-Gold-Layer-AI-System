@@ -14,6 +14,10 @@ GOLD_TABLES = {
     "gold.gold_site_month_workforce": "One row per site per month: site_name, contract_id, shifts_scheduled, "
         "shifts_direct, shifts_agency, shifts_unfilled, fill_rate_pct, agency_shift_pct, headcount, "
         "absence_days, absence_rate_pct. Key: site_code, month.",
+    "gold.gold_employees": "One row per employee (no names): employee_id, job_title, site_code, site_name, "
+        "hourly_rate, start_date, status_as_sent (the client's own wording), status_group ('Active', 'Inactive', "
+        "'Not stated' or 'Other'). Use status_group for active vs inactive / leavers questions.",
+    "gold.gold_absence_days": "One row per person per day absent: employee_id, absence_date, month, reason, site_code.",
     "gold.gold_data_health": "One row per data check on the latest upload: source_system, check_name, "
         "issue_count, total_records, health_pct.",
     "gold.metric_definitions": "The agreed definition and formula of each metric: metric, definition, formula, grain.",
@@ -68,7 +72,54 @@ def records(client_id, sql, params=None):
 
 # ---------- the Overview screen ----------
 
+def people(client_id: str):
+    """Headcount figures from the employee list, for clients who have sent People (HR) data."""
+    try:
+        status = records(client_id, """
+            select status_group, count(*) as people from gold.gold_employees group by 1 order by people desc""")
+    except QueryError:
+        return None
+    if not status:
+        return None
+    roles = records(client_id, """
+        select coalesce(job_title, 'Not stated') as job_title, count(*) as people,
+               count(*) filter (where status_group = 'Active') as active
+        from gold.gold_employees group by 1 order by people desc limit 8""")
+    sites = records(client_id, """
+        select coalesce(site_name, site_code, 'Not stated') as site, count(*) filter (where status_group = 'Active') as active,
+               count(*) as people
+        from gold.gold_employees group by 1 order by active desc, people desc limit 8""")
+    absence = records(client_id, """
+        select month, count(*) as days, count(distinct employee_id) as people
+        from gold.gold_absence_days group by month order by month desc limit 1""")
+    by = {r["status_group"]: r["people"] for r in status}
+    return {"total": sum(by.values()), "active": by.get("Active", 0), "inactive": by.get("Inactive", 0),
+            "other": by.get("Not stated", 0) + by.get("Other", 0), "status": status,
+            "roles": roles if any(r["job_title"] != "Not stated" for r in roles) else [],
+            "sites": sites if any(r["site"] != "Not stated" for r in sites) else [],
+            "absence": absence[0] if absence else None}
+
+
+def health(client_id: str):
+    try:
+        return records(client_id, """
+            select source_system, check_name, issue_count, total_records, health_pct
+            from gold.gold_data_health order by health_pct""")
+    except QueryError:
+        return []
+
+
 def overview(client_id: str):
+    """Everything the Overview screen shows. Contract figures need contracts, sites and clockings or shifts;
+    headcount needs only the employee list. Whatever the data supports is shown."""
+    out = {"people": people(client_id), "contracts_view": contracts_overview(client_id), "health": health(client_id)}
+    h = out["health"]
+    out["health_avg"] = sum(x["health_pct"] for x in h) / len(h) if h else None
+    out["health_low"] = sum(1 for x in h if x["health_pct"] < 80)
+    return out
+
+
+def contracts_overview(client_id: str):
     months = records(client_id, "select distinct month from gold.gold_contract_month order by month desc limit 2")
     if not months:
         return None
@@ -105,7 +156,9 @@ def overview(client_id: str):
         worst_site = worst[0] if worst else None
     t_now = totals[0]
     t_prev = totals[1] if len(totals) > 1 else None
-    margin = lambda t: 100 * (t["revenue"] - t["labour"]) / t["revenue"]
+    if not t_now["revenue"]:
+        return None     # no contract values sent yet, so contract figures can't be shown
+    margin = lambda t: 100 * (t["revenue"] - (t["labour"] or 0)) / t["revenue"] if t and t["revenue"] else None
     return {
         "latest": latest, "prev": prev, "contracts": contracts,
         "agency_now": t_now["agency"], "agency_prev": t_prev["agency"] if t_prev else None,

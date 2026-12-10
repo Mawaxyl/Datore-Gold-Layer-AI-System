@@ -42,18 +42,39 @@ TOOLS_SPEC = [
 
 
 def data_facts(client_id: str) -> str:
-    """What this client's data actually holds, so the AI never guesses a year or a name."""
+    """What this client's data actually holds, so the AI never guesses a year or a name, and knows
+    which tables are empty because that data has not been sent yet."""
+    lines = []
     try:
-        _, rows = gold.query(client_id, "select min(month), max(month) from gold.gold_contract_month")
-        first, last = rows[0]
-        _, contracts = gold.query(client_id, "select distinct contract_id, client_name from gold.gold_contract_month order by 1")
-        _, sites = gold.query(client_id, "select distinct site_code, site_name, contract_id from gold.gold_site_month_workforce order by 1")
+        counts = {t: gold.query(client_id, f"select count(*) from {t}")[1][0][0]
+                  for t in gold.GOLD_TABLES if t != "gold.metric_definitions"}
     except gold.QueryError:
         return ""
-    return (f"Data available: months {first:%B %Y} to {last:%B %Y}. The latest month is {last:%B %Y} "
-            f"(month = DATE '{last:%Y-%m-%d}').\n"
-            f"Contracts (contract_id: end client): " + "; ".join(f"{c}: {n}" for c, n in contracts) + "\n"
-            f"Sites (site_code: name, contract): " + "; ".join(f"{c}: {n}, {k}" for c, n, k in sites))
+    lines.append("Rows per table: " + "; ".join(f"{t}: {n:,}" for t, n in counts.items())
+                 + ". A table with 0 rows means the client has not sent that data yet: say which data would answer it.")
+    try:
+        if counts.get("gold.gold_contract_month"):
+            _, rows = gold.query(client_id, "select min(month), max(month) from gold.gold_contract_month")
+            first, last = rows[0]
+            if first and last:
+                lines.append(f"Contract months {first:%B %Y} to {last:%B %Y}. The latest month is {last:%B %Y} "
+                             f"(month = DATE '{last:%Y-%m-%d}').")
+            _, contracts = gold.query(client_id, "select distinct contract_id, client_name from gold.gold_contract_month order by 1 limit 50")
+            lines.append("Contracts (contract_id: end client): " + "; ".join(f"{c}: {n}" for c, n in contracts))
+            _, sites = gold.query(client_id, "select distinct site_code, site_name, contract_id from gold.gold_site_month_workforce order by 1 limit 50")
+            if sites:
+                lines.append("Sites (site_code: name, contract): " + "; ".join(f"{c}: {n}, {k}" for c, n, k in sites))
+        if counts.get("gold.gold_employees"):
+            _, st = gold.query(client_id, "select status_group, count(*) from gold.gold_employees group by 1 order by 2 desc")
+            _, raw = gold.query(client_id, "select status_as_sent, count(*) from gold.gold_employees group by 1 order by 2 desc limit 12")
+            lines.append("Employees by status_group: " + "; ".join(f"{a}: {b:,}" for a, b in st)
+                         + ". The client's own status words: " + "; ".join(f"{a or '(blank)'}: {b:,}" for a, b in raw))
+        if counts.get("gold.gold_absence_days"):
+            _, rows = gold.query(client_id, "select min(absence_date), max(absence_date) from gold.gold_absence_days")
+            lines.append(f"Absence days from {rows[0][0]:%d %B %Y} to {rows[0][1]:%d %B %Y}.")
+    except gold.QueryError:
+        pass
+    return "\n".join(lines)
 
 
 def system_prompt(client_name: str, facts: str = "") -> str:
@@ -191,6 +212,20 @@ def _ask_demo(client_id, client_name, question, trace):
     def chart(kind, x, ys, title):
         trace["chart"] = charts.build(*trace["last_result"], kind, x, ys, title)
 
+    if any(w in q for w in ("active", "headcount", "employees", "how many staff", "leaver")):
+        rows = run("select status_group, count(*) as people from gold.gold_employees group by 1 order by people desc")
+        if not rows:
+            trace["last_table"] = None
+            return "No employee list has been sent yet. Upload a People (HR) export to answer this."
+        by = {r["status_group"]: r["people"] for r in rows}
+        text = (f"{client_name} has {by.get('Active', 0):,} active and {by.get('Inactive', 0):,} inactive people "
+                f"on the employee list, {sum(by.values()):,} in total.")
+        other = by.get("Not stated", 0) + by.get("Other", 0)
+        if other:
+            text += f" Another {other:,} have no clear status in the file."
+        if len(rows) > 1:
+            chart("bar", "status_group", ["people"], "People by status")
+        return text
     if "agency" in q:
         rows = run("""
             with x as (select client_name, contract_id, month, agency_labour_gbp,
