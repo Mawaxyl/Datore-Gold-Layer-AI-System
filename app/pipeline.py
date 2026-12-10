@@ -25,7 +25,7 @@ import duckdb
 
 from . import config, profile
 
-BUILD_VERSION = "gold-format-1"          # bump when the gold format changes: older builds are rebuilt on view
+BUILD_VERSION = "gold-format-2"          # bump when the gold format changes: older builds are rebuilt on view
 RESERVED = {"data_health"}
 _locks: dict[str, threading.Lock] = {}
 
@@ -232,7 +232,7 @@ def _build_one(con, client_id, f, table, workdir):
     health = [{"check": name, "issues": int(i), "total": int(t),
                "health_pct": round(100 * (1 - i / t), 1) if t else 100.0} for name, i, t in checks if t]
     score = round(sum(h["health_pct"] for h in health) / len(health), 1) if health else 100.0
-    return {"table": table, "rows": n, "columns": columns, "withheld": withheld, "health": health,
+    return {"table": table, "rows": n, "rows_in_file": read, "columns": columns, "withheld": withheld, "health": health,
             "health_score": score, "built_at": _now()}
 
 

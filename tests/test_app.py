@@ -187,3 +187,21 @@ def test_the_gold_format_reads_common_values():
     assert p.clean("  n/a ") is None and p.clean(" a   b ") == "a b"
     assert p.is_personal("Email Address") and p.is_personal("Surname") and p.is_personal("Contact", ["a@b.com"] * 5)
     assert not p.is_personal("Site Name") and not p.is_personal("Client Name") and not p.is_personal("Job Title")
+
+
+def test_files_uploaded_before_this_version_show_on_every_page(client):
+    """An upload saved by the previous version (no rows_in_file, old mapping fields) must not break any screen."""
+    import json
+    from app import pipeline
+    c, cid = new_client_user(client, "Old Upload Co", "ops@oldupload.example")
+    d = pipeline.client_dir(cid)
+    (d / "landing").mkdir(parents=True, exist_ok=True)
+    (d / "landing" / "abc123.csv").write_text("Employee ID,Status\n1,Active\n2,Disabled\n")
+    (d / "files.json").write_text(json.dumps([{"id": "abc123", "filename": "db_userlist_2026-12-08.csv",
+        "uploaded_at": "2026-12-09T23:47:00+00:00", "rows": 2, "headers": ["Employee ID", "Status"],
+        "dataset": "absence", "mapping": {}, "method": "names", "built_status": None}]))
+    (d / "build_version").unlink(missing_ok=True)
+    for path in ("/", "/health", "/upload", "/ask", "/datasets/db_userlist_2026_12_08"):
+        r = c.get(path)
+        assert r.status_code == 200, path
+        assert "db_userlist" in r.text, path

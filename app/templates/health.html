@@ -17,7 +17,7 @@
 <section style="display:flex;flex-direction:column;gap:12px">
   <h2 style="display:flex;gap:12px;align-items:center;flex-wrap:wrap"><a href="/datasets/{{ d.table }}">{{ d.table }}</a>
     <span class="badge {{ 'success' if d.health_score >= 90 else ('warning' if d.health_score >= 70 else 'error') }}">{{ d.health_score | pct }}</span></h2>
-  <p class="muted">From {{ d.filename }}: {{ '{:,}'.format(d.rows_in_file) }} rows received, {{ '{:,}'.format(d.rows) }} in gold.</p>
+  <p class="muted">From {{ d.filename }}: {% if d.rows_in_file is defined %}{{ '{:,}'.format(d.rows_in_file) }} rows received, {% endif %}{{ '{:,}'.format(d.rows) }} in gold.</p>
   <div class="tablewrap"><table>
     <thead><tr><th>Check</th><th class="num">Affected</th><th class="num">Of</th><th class="num">Health</th></tr></thead>
     <tbody>{% for h in d.health %}<tr><td>{{ h.check }}</td><td class="num">{{ '{:,}'.format(h.issues) }}</td><td class="num">{{ '{:,}'.format(h.total) }}</td>
