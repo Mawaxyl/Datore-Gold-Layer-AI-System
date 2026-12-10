@@ -43,7 +43,19 @@ def isodate(s):
         return s
 
 
-templates.env.filters.update(money=money, pct=pct, month=month, isodate=isodate, chart=charts.render)
+def answer_html(text):
+    """The AI's answer as safe HTML: escaped, **bold** kept as bold, line breaks kept, nothing else."""
+    import re
+    from markupsafe import Markup, escape
+    s = str(escape(text or ""))
+    s = re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"(?m)^#{1,6}\s*", "", s)
+    s = re.sub(r"(?m)^\s*[-*]\s+", "• ", s)
+    return Markup(s.replace("\n", "<br>"))
+
+
+templates.env.filters.update(money=money, pct=pct, month=month, isodate=isodate, chart=charts.render,
+                             answer=answer_html)
 
 store.init()
 
@@ -258,7 +270,7 @@ def build_now(request: Request):
     user, client = client_context(request)
     if not user or not client:
         return login_redirect()
-    _build_into_session(request, client["client_id"])
+    request.session["build"] = pipeline.build(client["client_id"], full=True)
     return RedirectResponse("/upload", status_code=303)
 
 

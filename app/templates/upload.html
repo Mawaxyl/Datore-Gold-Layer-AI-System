@@ -24,8 +24,15 @@
   <label for="files" style="font-size:26px;font-weight:600">Choose CSV exports</label>
   <p class="muted" style="font-size:18px">Any column names and date formats. Up to 10 files at a time, 50 MB each.</p>
   <input id="files" name="files" type="file" accept=".csv" multiple required>
-  <button class="btn" type="submit">Upload</button>
+  <button class="btn" type="submit" id="upbtn">Upload</button>
+  <span class="muted" id="upwait" hidden role="status" style="font-size:18px">Uploading and building your gold tables…</span>
 </form>
+<script>
+document.querySelector('form.drop').addEventListener('submit', function () {
+  var b = document.getElementById('upbtn'); b.disabled = true; b.textContent = 'Working…'; b.style.opacity = .6;
+  document.getElementById('upwait').hidden = false;
+});
+</script>
 
 <section style="display:flex;flex-direction:column;gap:12px">
   <h2>Your files</h2>

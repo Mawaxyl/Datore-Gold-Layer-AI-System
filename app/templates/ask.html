@@ -52,7 +52,8 @@
   </div>
   {% endif %}
   <div class="field"><label for="question">Your question</label><textarea id="question" name="question" required maxlength="1000"></textarea></div>
-  <div class="row"><button class="btn" type="submit">Ask</button></div>
+  <div class="row"><button class="btn" type="submit" id="askbtn">Ask</button>
+    <span class="muted" id="askwait" hidden role="status" style="font-size:18px">Working it out: the AI runs a few queries on your data, so this can take up to a minute…</span></div>
 </form>
 <div style="display:flex;flex-direction:column;gap:8px">
   <span class="muted" style="font-size:18px">Try asking</span>
@@ -79,7 +80,7 @@
     <div class="q">{{ c.question }}</div>
   </div>
   <article class="card a">
-    {% for para in c.answer.text.split('\n\n') %}<p>{{ para }}</p>{% endfor %}
+    {% for para in c.answer.text.split('\n\n') %}<p>{{ para | answer }}</p>{% endfor %}
     {% for ch in (c.answer.charts or ([c.answer.chart] if c.answer.chart else [])) %}{{ ch | chart }}{% endfor %}
     {% if c.answer.table and c.answer.table.rows %}
     <div class="tablewrap"><table>
@@ -97,6 +98,13 @@
 {% endfor %}
 
 <script>
+document.querySelectorAll('form[action="/ask"]').forEach(function (f) {
+  f.addEventListener('submit', function () {
+    var b = document.getElementById('askbtn'), w = document.getElementById('askwait');
+    b.disabled = true; b.textContent = 'Working…'; b.style.opacity = .6; w.hidden = false;
+    f.querySelectorAll('button').forEach(function (x) { x.disabled = true; });
+  });
+});
 (function () {
   var picker = document.getElementById('picker');
   if (!picker) return;

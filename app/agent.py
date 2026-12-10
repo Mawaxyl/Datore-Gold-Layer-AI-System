@@ -34,6 +34,9 @@ TOOLS_SPEC = [
             "title": {"type": "string", "description": "What the chart shows, e.g. 'Active and inactive users'"},
             "x_column": {"type": "string"},
             "y_columns": {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 2},
+            "series_column": {"type": "string", "description": "Optional: a column that splits the bars or lines "
+                              "into two groups (e.g. status Active / Inactive) when the result has one row per x "
+                              "value per group. At most two groups."},
         }, "required": ["type", "title", "x_column", "y_columns"]},
     },
 ]
@@ -88,6 +91,10 @@ How to work:
 - For a summary or analysis request, first look at the tables (row counts, main categories, date ranges), then
   write one short paragraph per finding, at most five, each with its figures. No headings or bullet lists.
 - Write your whole answer in your final message, after all your queries: it is the only text the person sees.
+- Plain text only: no markdown (no **, #, or numbered or bulleted lists). Separate findings with a blank line.
+- Charts must be readable: at most 15 bars (take the top 10 by size), one bar per category. To compare two groups
+  (e.g. active and inactive) query one row per category per group and pass the group column as series_column.
+  To compare more than two groups, use percentages within each category or draw separate charts.
 - Whenever the answer compares two or more groups (statuses, sites, roles...) or shows change over time, run a
   query that returns exactly the rows to plot and call show_chart straight after it, before the next query.
   You can draw up to three charts. If show_chart says it could not draw, read why, fix it (usually: run the query
@@ -101,13 +108,17 @@ def auto_chart(result):
     if not result:
         return None
     cols, rows = result
-    if not 2 <= len(rows) <= 24 or len(cols) < 2:
+    if not 2 <= len(rows) <= 40 or len(cols) < 2:
         return None
     def numeric(i):
         return all(isinstance(r[i], (int, float)) and not isinstance(r[i], bool) for r in rows if r[i] is not None) \
             and any(r[i] is not None for r in rows)
     labels = [i for i in range(len(cols)) if not numeric(i)]
     nums = [i for i in range(len(cols)) if numeric(i)]
+    series = None
+    if len(labels) == 2 and len(nums) >= 1 and len({str(r[labels[1]]) for r in rows}) <= 2:
+        series = cols[labels.pop()]
+        nums = nums[:1]
     if len(labels) != 1 or not nums:
         return None
     x = cols[labels[0]]
@@ -115,11 +126,11 @@ def auto_chart(result):
     ys = [cols[i] for i in nums if charts.unit_for(cols[i]) == unit][:2]
     is_time = all(hasattr(r[labels[0]], "year") for r in rows if r[labels[0]] is not None) or \
         re.search(r"month|date|week|year|day", x, re.I)
-    if not is_time and len(rows) > 15:
-        return None
     title = " and ".join(y.replace("_", " ") for y in ys).capitalize() + " by " + x.replace("_", " ")
     try:
-        return charts.build(cols, rows, "line" if is_time else "bar", x, ys, title)
+        if series:
+            title = ys[0].replace("_", " ").capitalize() + f" by {x.replace('_', ' ')} and {series.replace('_', ' ')}"
+        return charts.build(cols, rows, "line" if is_time else "bar", x, ys, title, series)
     except ValueError:
         return None
 
@@ -146,7 +157,8 @@ def _run_tool(client_id, name, args, trace):
             return "Three charts are already drawn; that is the most per answer."
         try:
             trace["charts"].append(charts.build(*trace["last_result"], args.get("type"), args.get("x_column"),
-                                                args.get("y_columns") or [], args.get("title") or ""))
+                                                args.get("y_columns") or [], args.get("title") or "",
+                                                args.get("series_column") or None))
         except ValueError as e:
             return f"Chart not drawn: {e}. The columns of your most recent query are: {trace['last_result'][0]}"
         return f"Chart {len(trace['charts'])} added under your answer."

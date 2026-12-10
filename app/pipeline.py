@@ -236,8 +236,10 @@ def _build_one(con, client_id, f, table, workdir):
             "health_score": score, "built_at": _now()}
 
 
-def build(client_id: str) -> dict:
-    """Bronze -> gold for every file the client has sent."""
+def build(client_id: str, full: bool = False) -> dict:
+    """Bronze -> gold. Only new or replaced files are built; tables for unchanged files are kept as they are
+    (full=True rebuilds everything). Builds into a copy that replaces the live file only when finished."""
+    import shutil
     lock = _locks.setdefault(client_id, threading.Lock())
     with lock:
         cdir = client_dir(client_id)
@@ -245,12 +247,24 @@ def build(client_id: str) -> dict:
         files = read_files(client_id)
         tmp = cdir / "warehouse.building.duckdb"
         tmp.unlink(missing_ok=True)
+        live, version = warehouse_path(client_id), cdir / "build_version"
+        reuse = (not full and live.exists() and version.exists() and version.read_text() == BUILD_VERSION)
+        if reuse:
+            shutil.copyfile(live, tmp)
         con = duckdb.connect(str(tmp))
-        errors, taken = [], set()
+        errors = []
         try:
-            con.execute("create schema gold")
+            con.execute("create schema if not exists gold")
+            existing = {r[0] for r in con.execute(
+                "select table_name from information_schema.tables where table_schema = 'gold'").fetchall()}
+            keep = {f["id"] for f in files if reuse and f.get("table") in existing and f.get("built_at")}
+            taken = {f["table"] for f in files if f["id"] in keep}
+            for t in existing - taken:
+                con.execute(f'drop table gold."{t}"')
             with tempfile.TemporaryDirectory() as work:
                 for f in sorted(files, key=lambda x: x["uploaded_at"]):
+                    if f["id"] in keep:
+                        continue
                     for k in ("table", "rows", "columns", "withheld", "health", "health_score", "built_at", "error"):
                         f.pop(k, None)
                     table = _table_name(f["filename"], taken)
@@ -260,19 +274,22 @@ def build(client_id: str) -> dict:
                         con.execute(f'drop table if exists gold."{table}"')
                         f["error"] = f"Could not be read ({type(e).__name__}): {str(e)[:200]}"
                         errors.append(f"{f['filename']}: {f['error']}")
+            con.execute("drop table if exists gold.data_health")
             con.execute("create table gold.data_health (dataset varchar, file_name varchar, check_name varchar, "
                         "issue_count bigint, total_records bigint, health_pct double)")
             rows = [(f["table"], f["filename"], h["check"], h["issues"], h["total"], h["health_pct"])
                     for f in files if f.get("table") for h in f["health"]]
             if rows:
                 con.executemany("insert into gold.data_health values (?, ?, ?, ?, ?, ?)", rows)
+            con.execute("checkpoint")
         finally:
             con.close()
-        os.replace(tmp, warehouse_path(client_id))
+        os.replace(tmp, live)
         _write_files(client_id, files)
-        (cdir / "build_version").write_text(BUILD_VERSION)
+        version.write_text(BUILD_VERSION)
         built = [f for f in files if f.get("table")]
-        return {"ok": not errors, "tables": len(built), "rows": sum(f["rows"] for f in built), "errors": errors}
+        return {"ok": not errors, "tables": len(built), "rows": sum(f["rows"] for f in built), "errors": errors,
+                "rebuilt": len([f for f in files if f["id"] not in keep])}
 
 
 def ensure_built(client_id):

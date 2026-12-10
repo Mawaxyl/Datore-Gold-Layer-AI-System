@@ -257,3 +257,36 @@ def test_a_summary_keeps_all_its_text_and_several_charts(client, monkeypatch):
     a = agent.ask(cid, "Summary Co", "Give me a summary with graphs")
     assert "3 of 4" in a["text"] and "three to one" in a["text"] and "more detail" in a["text"]
     assert [ch["title"] for ch in a["charts"]] == ["By status", "By type"]
+
+
+def test_only_new_files_are_rebuilt(client):
+    c, cid = new_client_user(client, "Fast Co", "ops@fast.example")
+    c.post("/upload", files=[("files", ("a.csv", b"ID,Status\n1,Active\n", "text/csv"))])
+    from app import pipeline
+    built_a = pipeline.get_dataset(cid, "a")["built_at"]
+    r = None
+    c.post("/upload", files=[("files", ("b.csv", b"ID,Team\n1,North\n", "text/csv"))])
+    assert pipeline.get_dataset(cid, "a")["built_at"] == built_a          # a kept as it was
+    assert {d["table"] for d in pipeline.datasets(cid)} == {"a", "b"}
+    r = pipeline.build(cid)
+    assert r["rebuilt"] == 0 and r["tables"] == 2
+    assert pipeline.build(cid, full=True)["rebuilt"] == 2
+    from app import gold
+    assert gold.query(cid, 'select count(*) from gold.data_health')[1][0][0] > 0
+
+
+def test_charts_split_by_a_group_and_refuse_unreadable_layouts():
+    import pytest
+    from app import charts, agent
+    rows = [["Monolingual", "User", 780], ["Monolingual", "Manager", 100], ["Bilingual", "User", 170], ["Bilingual", "Manager", 22]]
+    ch = charts.build(["language", "user_type", "n"], rows, "bar", "language", ["n"], "Language by user type", "user_type")
+    assert ch["x"] == ["Monolingual", "Bilingual"] and [s["name"] for s in ch["series"]] == ["User", "Manager"]
+    assert ch["series"][1]["values"] == [100, 22]
+    with pytest.raises(ValueError, match="appears more than once"):
+        charts.build(["language", "user_type", "n"], rows, "bar", "language", ["n"], "t")
+    with pytest.raises(ValueError, match="too many to read"):
+        charts.build(["job", "n"], [[f"Job {i}", i] for i in range(40)], "bar", "job", ["n"], "t")
+    auto = agent.auto_chart((["language", "user_type", "n"], rows))
+    assert auto and len(auto["series"]) == 2
+    from app.main import answer_html
+    assert str(answer_html("1. **Age** <b>x</b>\nnext")) == "1. <strong>Age</strong> &lt;b&gt;x&lt;/b&gt;<br>next"

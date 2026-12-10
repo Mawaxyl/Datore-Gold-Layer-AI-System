@@ -48,8 +48,14 @@ def label(v) -> str:
     return s
 
 
-def build(columns, rows, chart_type, x_column, y_columns, title):
-    """Turns a query result into a chart spec. Raises ValueError with a message the AI can act on."""
+MAX_BARS, MAX_POINTS = 15, 36
+
+
+def build(columns, rows, chart_type, x_column, y_columns, title, series_column=None):
+    """Turns a query result into a chart spec. Raises ValueError with a message the AI can act on.
+
+    series_column splits each bar or line into groups (at most two, e.g. Active and Inactive), for results in
+    long form: one row per x value per group."""
     if chart_type not in ("bar", "line"):
         raise ValueError("type must be 'bar' or 'line'")
     if x_column not in columns:
@@ -60,22 +66,50 @@ def build(columns, rows, chart_type, x_column, y_columns, title):
     for y in y_columns:
         if y not in columns:
             raise ValueError(f"y column '{y}' is not in the last query's columns: {columns}")
-    xi = columns.index(x_column)
-    rows = rows[:24]
-    series = []
-    for y in y_columns:
-        yi = columns.index(y)
-        try:
-            values = [float(r[yi]) if r[yi] is not None else 0.0 for r in rows]
-        except (TypeError, ValueError):
-            raise ValueError(f"column '{y}' is not numeric") from None
-        series.append({"name": y.replace("_", " "), "values": values})
     if not rows:
         raise ValueError("the last query returned no rows")
-    units = {unit_for(y) for y in y_columns}
+    xi = columns.index(x_column)
+
+    def num(v, y):
+        try:
+            return float(v) if v is not None else 0.0
+        except (TypeError, ValueError):
+            raise ValueError(f"column '{y}' is not numeric") from None
+
+    if series_column:
+        if series_column not in columns or series_column in (x_column, *y_columns):
+            raise ValueError(f"series_column must be another column of the last query: {columns}")
+        if len(y_columns) != 1:
+            raise ValueError("with series_column give exactly one y column")
+        si, yi = columns.index(series_column), columns.index(y_columns[0])
+        groups = list(dict.fromkeys(str(r[si]) for r in rows))
+        if len(groups) > 2:
+            raise ValueError(f"series_column '{series_column}' has {len(groups)} values ({', '.join(groups[:6])}); "
+                             "a chart shows at most two groups. Filter to the two that matter, or chart without it")
+        cats = list(dict.fromkeys(r[xi] for r in rows))
+        series = [{"name": g, "values": [0.0] * len(cats)} for g in groups]
+        for r in rows:
+            series[groups.index(str(r[si]))]["values"][cats.index(r[xi])] += num(r[yi], y_columns[0])
+        units = {unit_for(y_columns[0])}
+    else:
+        xs = [r[xi] for r in rows]
+        if len(set(map(str, xs))) < len(xs):
+            dup = next(str(x) for x in xs if xs.count(x) > 1)
+            raise ValueError(f"'{dup}' appears more than once in {x_column}, so the bars would repeat. The result has "
+                             "another grouping column: pass it as series_column (two groups at most), or group by "
+                             f"{x_column} only")
+        cats = xs
+        series = [{"name": y.replace("_", " "), "values": [num(r[columns.index(y)], y) for r in rows]}
+                  for y in y_columns]
+        units = {unit_for(y) for y in y_columns}
+    if chart_type == "bar" and len(cats) > MAX_BARS:
+        raise ValueError(f"{len(cats)} bars is too many to read. Query the top 10 by size (ORDER BY the measure "
+                         "DESC LIMIT 10), or group the rest as 'Other'")
+    if chart_type == "line" and len(cats) > MAX_POINTS:
+        raise ValueError(f"{len(cats)} points is too many: group by a longer period (week or month)")
     if len(units) > 1:
-        raise ValueError("both y columns must share a unit (one axis only); draw two charts' worth as one")
-    return {"type": chart_type, "title": str(title)[:90], "x": [label(r[xi]) for r in rows],
+        raise ValueError("both y columns must share a unit (one axis only); draw two charts instead")
+    return {"type": chart_type, "title": str(title)[:90], "x": [label(c) for c in cats],
             "series": series, "unit": units.pop()}
 
 
