@@ -316,3 +316,107 @@ def test_monthly_revenue_for_several_partners(client):
     import pytest
     with pytest.raises(ValueError, match="Use a line chart"):
         charts.build(cols, rows, "bar", "short_date_num", ["revenue"], "t", "service_partner")
+
+
+def _signed_in_with_users(client, name, email):
+    c, cid = new_client_user(client, name, email)
+    rows = "Employee ID,Status,Team,Created Date\n" + "\n".join(
+        f"E{i:03d},{'Active' if i % 4 else 'Inactive'},{['North', 'South', 'East'][i % 3]},0{1 + i % 9}/0{1 + i % 6}/2026"
+        for i in range(1, 61))
+    c.post("/upload", files=[("files", ("staff.csv", rows.encode(), "text/csv"))])
+    return c, cid
+
+
+def test_ask_builds_a_saved_dashboard_that_reruns(client):
+    from app import pipeline, store
+    c, cid = _signed_in_with_users(client, "Dash Co", "ops@dash.example")
+    page = c.post("/ask", data={"question": "Build a dashboard of staff.csv"}).text
+    assert "Dashboard saved: Summary of staff.csv" in page
+    board = store.list_dashboards(cid)[0]
+    kinds = [t["kind"] for t in board["tiles"]]
+    assert kinds[:2] == ["kpi", "kpi"] and "chart" in kinds and kinds[-1] == "table"
+    view = c.get(f"/dashboards/{board['id']}").text
+    assert ">60<" in view and "Records by status" in view and "<svg" in view and "How this is worked out" in view
+    assert "Dashboards" in c.get("/dashboards").text
+    # a new upload with the same name: the dashboard shows the new numbers without being rebuilt
+    more = "Employee ID,Status,Team,Created Date\n" + "\n".join(f"E{i:03d},Active,North,01/01/2026" for i in range(1, 76))
+    c.post("/upload", files=[("files", ("staff.csv", more.encode(), "text/csv"))])
+    assert ">75<" in c.get(f"/dashboards/{board['id']}").text
+    # tile controls
+    n = len(board["tiles"])
+    c.post(f"/dashboards/{board['id']}/tiles/0/down")
+    assert store.get_dashboard(cid, board["id"])["tiles"][1]["title"] == "Records"
+    c.post(f"/dashboards/{board['id']}/tiles/0/remove")
+    assert len(store.get_dashboard(cid, board["id"])["tiles"]) == n - 1
+    c.post(f"/dashboards/{board['id']}/rename", data={"title": "Staff at a glance"})
+    assert store.get_dashboard(cid, board["id"])["title"] == "Staff at a glance"
+
+
+def test_a_tile_that_stops_working_says_why_and_the_rest_still_show(client):
+    from app import dashboards, store
+    c, cid = _signed_in_with_users(client, "Break Co", "ops@break.example")
+    good = dashboards.make_tile(cid, {"kind": "kpi", "title": "Staff", "sql": 'select count(*) as n from gold."staff"'})
+    bad = {"kind": "kpi", "title": "Old file", "sql": 'select count(*) as n from gold."gone"'}
+    bid = store.create_dashboard(cid, "Mixed", [good, bad], "ops@break.example")
+    page = c.get(f"/dashboards/{bid}").text
+    assert ">60<" in page and "This tile no longer works" in page
+
+
+def test_pin_a_chart_from_an_answer(client):
+    from app import store
+    c, cid = _signed_in_with_users(client, "Pin Co", "ops@pin.example")
+    c.post("/ask", data={"question": "How many active against inactive?"})
+    chat = store.recent_chats(cid, "ops@pin.example")[0]
+    assert 'action="/dashboards/pin"' in c.get("/ask").text
+    r = c.post("/dashboards/pin", data={"chat_id": chat["id"], "chart_index": 0, "dashboard_id": "", "new_title": ""},
+               follow_redirects=False)
+    bid = int(r.headers["location"].rsplit("/", 1)[1])
+    board = store.get_dashboard(cid, bid)
+    assert board["title"] == "My dashboard" and board["tiles"][0]["kind"] == "chart"
+    c.post("/dashboards/pin", data={"chat_id": chat["id"], "chart_index": 0, "dashboard_id": str(bid)})
+    assert len(store.get_dashboard(cid, bid)["tiles"]) == 2
+
+
+def test_dashboards_stay_with_their_client(client):
+    from app import store
+    a, acid = _signed_in_with_users(client, "Owner Co", "ops@owner.example")
+    a.post("/ask", data={"question": "Build a dashboard"})
+    bid = store.list_dashboards(acid)[0]["id"]
+    b, bcid = new_client_user(client, "Snoop Co", "ops@snoop.example")
+    assert b.get(f"/dashboards/{bid}", follow_redirects=False).status_code == 303
+    b.post(f"/dashboards/{bid}/delete")
+    b.post(f"/dashboards/{bid}/tiles/0/remove")
+    assert store.get_dashboard(acid, bid) and len(store.get_dashboard(acid, bid)["tiles"]) >= 4
+
+
+def test_the_ai_builds_a_dashboard_and_fixes_a_refused_tile(client, monkeypatch):
+    import json as _json
+    from types import SimpleNamespace as NS
+    from app import agent, config, store
+    c, cid = _signed_in_with_users(client, "Ai Dash Co", "ops@aidash.example")
+    def call(i, name, args):
+        return NS(id=f"c{i}", function=NS(name=name, arguments=_json.dumps(args)))
+    t = 'gold."staff"'
+    script = [
+        NS(content="", tool_calls=[call(1, "create_dashboard", {"title": "Staff overview"})]),
+        NS(content="", tool_calls=[call(2, "add_dashboard_tile", {"kind": "kpi", "title": "Active staff",
+            "sql": f"select status, count(*) as n from {t} group by 1"})]),            # two rows: refused
+        NS(content="", tool_calls=[call(3, "add_dashboard_tile", {"kind": "kpi", "title": "Active staff",
+            "sql": f"select count(*) filter (where status = 'Active') as active, count(*) as total from {t}",
+            "value_column": "active"})]),
+        NS(content="", tool_calls=[call(4, "add_dashboard_tile", {"kind": "chart", "title": "Staff by team and status",
+            "sql": f"select team, status, count(*) as n from {t} group by 1, 2 order by 1, 2", "chart_type": "bar",
+            "x_column": "team", "y_columns": ["n"], "series_column": "status"})]),
+        NS(content="Your dashboard shows active staff and the split by team.", tool_calls=None),
+    ]
+    class Fake:
+        def __init__(self):
+            self.chat = NS(completions=NS(create=lambda **kw: NS(choices=[NS(message=script.pop(0))])))
+    monkeypatch.setattr(config, "AI_PROVIDER", "azure_openai")
+    monkeypatch.setattr(agent, "_azure_client", lambda: Fake())
+    a = agent.ask(cid, "Ai Dash Co", "Build me a staff dashboard", email="ops@aidash.example")
+    assert a["dashboard"]["tiles"] == 2 and a["dashboard"]["title"] == "Staff overview"
+    board = store.get_dashboard(cid, a["dashboard"]["id"])
+    assert [x["title"] for x in board["tiles"]] == ["Active staff", "Staff by team and status"]
+    page = c.get(f"/dashboards/{board['id']}").text
+    assert ">45<" in page and "Staff by team and status" in page

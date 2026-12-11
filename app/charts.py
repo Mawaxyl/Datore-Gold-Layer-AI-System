@@ -159,11 +159,13 @@ def render(chart) -> Markup:
     return Markup(_bar(chart) if chart["type"] == "bar" else _line(chart))
 
 
-def _frame(width, height, title, body):
-    return (f'<figure class="chart"><svg viewBox="0 0 {width} {height}" role="img" aria-label="{escape(title)}" '
+def _frame(width, height, title, body, show_title=True):
+    """show_title=False when the chart sits under its own heading (a dashboard tile): the title row is cropped."""
+    top = 0 if show_title else 30
+    heading = f'<text x="0" y="20" fill="{INK}" font-size="18" font-weight="700">{escape(title)}</text>' if show_title else ""
+    return (f'<figure class="chart"><svg viewBox="0 {top} {width} {height - top}" role="img" aria-label="{escape(title)}" '
             f'style="width:100%;max-width:{width}px;height:auto;font-family:{FONT}">'
-            f'<text x="0" y="20" fill="{INK}" font-size="18" font-weight="700">{escape(title)}</text>'
-            f'{body}</svg></figure>')
+            f'{heading}{body}</svg></figure>')
 
 
 def _bar(c):
@@ -215,7 +217,7 @@ def _bar(c):
                        f'<text x="{tx:.1f}" y="{y + bar - 4}" fill="{INK}" font-size="14" text-anchor="{anchor}">'
                        f'{escape(fmt(v, unit))}</text>')
     out.append(f'<line x1="{zero:.1f}" x2="{zero:.1f}" y1="{top - 6}" y2="{height - 26}" stroke="{MUTED}" stroke-width="1"/>')
-    return _frame(width, height, c["title"], "".join(out))
+    return _frame(width, height, c["title"], "".join(out), c.get("show_title", True))
 
 
 def _line(c):
@@ -225,6 +227,8 @@ def _line(c):
     height = top + 226
     vals = [v for s in series for v in s["values"] if v is not None]
     lo, hi = min(vals), max(vals)
+    if lo >= 0 and all(float(v).is_integer() for v in vals):
+        lo = 0                                       # counts start at zero, so a change of 1 doesn't look huge
     lo = 0 if lo >= 0 and lo < (hi - lo) * 2 else lo
     ticks = _ticks(lo, hi)
     lo, hi = ticks[0], ticks[-1]
@@ -237,9 +241,10 @@ def _line(c):
         out.append(f'<line x1="{left}" x2="{width - right}" y1="{y:.1f}" y2="{y:.1f}" stroke="{GRID}" stroke-width="1"/>'
                    f'<text x="{left - 8}" y="{y + 5:.1f}" fill="{MUTED}" font-size="13" text-anchor="end">'
                    f'{escape(fmt(t, unit, compact=compact, tick=True))}</text>')
-    step = max(1, len(cats) // 6)
+    step = -(-len(cats) // 6)                      # at most about six labels, so they never overlap
+    last_shown = (len(cats) - 1) // step * step
     for i, cat in enumerate(cats):
-        if i % step == 0 or i == len(cats) - 1:
+        if i % step == 0 or (i == len(cats) - 1 and i - last_shown >= max(2, step * 0.7)):
             out.append(f'<text x="{sx(i):.1f}" y="{height - 10}" fill="{MUTED}" font-size="13" text-anchor="middle">'
                        f'{escape(cat)}</text>')
     for j, s in enumerate(series):
@@ -262,4 +267,4 @@ def _line(c):
             continue
         out.append(f'<text x="{sx(len(cats) - 1) + 10:.1f}" y="{sy(last) + 5:.1f}" fill="{INK}" font-size="14">'
                    f'{escape(fmt(last, unit))}</text>')
-    return _frame(width, height, c["title"], "".join(out))
+    return _frame(width, height, c["title"], "".join(out), c.get("show_title", True))

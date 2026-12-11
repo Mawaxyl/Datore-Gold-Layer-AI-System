@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block title %}{{ board.title }}{% endblock %}
+{% block main %}
+<style>
+  .tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(560px,1fr));gap:16px}
+  .tile{display:flex;flex-direction:column;gap:10px;min-width:0}
+  .tile-head{display:flex;justify-content:space-between;align-items:flex-start;gap:8px}
+  .tile-tools{display:flex;gap:2px;flex-shrink:0}
+  .tile-tools button{background:none;border:0;color:#526079;font:600 15px var(--font);cursor:pointer;padding:4px 6px;border-radius:6px}
+  .tile-tools button:hover{background:#EEF2F8;color:#12224B}
+  .tile-tools button.del{color:var(--error)}
+  .kpi-change{font-size:16px;font-weight:600}
+  details.how summary{font-size:15px;color:#526079;cursor:pointer}
+</style>
+<header style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px">
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <a href="/dashboards" class="muted" style="font-size:18px">← Dashboards</a>
+    <h1>{{ board.title }}</h1>
+    <p class="lede">{{ board.tiles | length }} tile{{ 's' if board.tiles | length != 1 }}, worked out just now from your gold tables{% if client.is_demo %}  |  Illustrative data{% endif %}</p>
+  </div>
+  <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+    <form method="post" action="/dashboards/{{ board.id }}/rename" style="display:flex;gap:8px">
+      <input name="title" value="{{ board.title }}" aria-label="Dashboard name" maxlength="80" style="min-height:44px;border-radius:8px;border:1px solid #71809A;padding:4px 10px;font:500 17px var(--font)">
+      <button type="submit" style="min-height:44px;padding:4px 14px;border-radius:8px;border:1.5px solid #265BAA;background:#fff;color:#265BAA;font:600 16px var(--font);cursor:pointer">Rename</button>
+    </form>
+    <form method="post" action="/dashboards/{{ board.id }}/delete" onsubmit="return confirm('Delete this dashboard?')">
+      <button type="submit" style="min-height:44px;padding:4px 14px;border-radius:8px;border:1.5px solid var(--error);background:#fff;color:var(--error);font:600 16px var(--font);cursor:pointer">Delete</button>
+    </form>
+  </div>
+</header>
+
+{% macro tools(t) %}
+<div class="tile-tools">
+  <form method="post" action="/dashboards/{{ board.id }}/tiles/{{ t.i }}/up"><button type="submit" aria-label="Move {{ t.title }} earlier" title="Move earlier">↑</button></form>
+  <form method="post" action="/dashboards/{{ board.id }}/tiles/{{ t.i }}/down"><button type="submit" aria-label="Move {{ t.title }} later" title="Move later">↓</button></form>
+  <form method="post" action="/dashboards/{{ board.id }}/tiles/{{ t.i }}/remove"><button type="submit" class="del" aria-label="Remove {{ t.title }}" title="Remove">Remove</button></form>
+</div>
+{% endmacro %}
+
+{% if kpis %}
+<div class="grid4">
+  {% for t in kpis %}
+  <div class="card metric tile">
+    <div class="tile-head"><div class="label">{{ t.title }}</div>{{ tools(t) }}</div>
+    {% if t.error %}<div class="ctx" style="color:var(--error)">This tile no longer works: {{ t.error }}</div>
+    {% else %}
+    <div class="value">{{ t.value if t.value is not none else '–' }}</div>
+    {% if t.compare %}<div class="ctx">vs {{ t.compare }} {{ t.compare_label }}
+      {% if t.change is not none %}<span class="kpi-change" style="color:{{ '#1B7A3A' if t.change >= 0 else 'var(--error)' }}">{{ '▲' if t.change >= 0 else '▼' }} {{ '%.1f' | format(t.change | abs) }}%</span>{% endif %}</div>{% endif %}
+    {% if t.note %}<div class="ctx">{{ t.note }}</div>{% endif %}
+    {% endif %}
+  </div>
+  {% endfor %}
+</div>
+{% endif %}
+
+<div class="tiles">
+  {% for t in others %}
+  <div class="card tile">
+    <div class="tile-head"><h2 style="font-size:20px">{{ t.title }}</h2>{{ tools(t) }}</div>
+    {% if t.error %}<p style="color:var(--error)">This tile no longer works: {{ t.error }}</p>
+    {% elif t.kind == 'chart' %}{{ t.chart | chart }}
+    {% else %}
+    <div class="tablewrap"><table>
+      <thead><tr>{% for col in t.columns %}<th>{{ col }}</th>{% endfor %}</tr></thead>
+      <tbody>{% for r in t.rows %}<tr>{% for v in r %}<td>{{ v }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table></div>
+    {% endif %}
+    {% if t.note %}<p class="muted" style="font-size:16px">{{ t.note }}</p>{% endif %}
+    <details class="how"><summary>How this is worked out</summary><pre>{{ t.sql }}</pre></details>
+  </div>
+  {% endfor %}
+</div>
+{% if not board.tiles %}<p class="muted">This dashboard is empty. Pin a chart from <a href="/ask">Ask your data</a>.</p>{% endif %}
+{% endblock %}

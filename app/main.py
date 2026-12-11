@@ -13,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from starlette.middleware.sessions import SessionMiddleware
 
-from . import agent, charts, config, gold, pipeline, store
+from . import agent, charts, config, dashboards, gold, pipeline, store
 
 HERE = Path(__file__).resolve().parent
 app = FastAPI(title="Datore gold demo", docs_url=None, redoc_url=None)
@@ -304,7 +304,9 @@ def ask_form(request: Request):
         if status:
             chips.insert(0, f"How many records are there by {status['name'].replace('_', ' ')}?")
         chips.insert(0, f"Summarise {first['filename']}")
+    chips.insert(1, f"Build a dashboard of {first['filename']}") if first else None
     return page(request, "ask.html", user, client, nav="ask", chats=chats, datasets=datasets, chips=chips,
+                boards=store.list_dashboards(cid), flash=request.session.pop("flash", None),
                 focus=focus, focus_d=next((d for d in datasets if d["table"] == focus), None))
 
 
@@ -324,6 +326,102 @@ def ask(request: Request, question: str = Form(...), focus: str = Form("")):
         return login_redirect()
     request.session["ask_focus"] = focus
     if question.strip():
-        answer = agent.ask(client["client_id"], client["name"], question, focus)
+        answer = agent.ask(client["client_id"], client["name"], question, focus, user["email"])
         store.save_chat(client["client_id"], user["email"], question.strip()[:1000], json.dumps(answer, default=str))
     return RedirectResponse("/ask", status_code=303)
+
+
+# ---------------- dashboards ----------------
+
+@app.get("/dashboards", response_class=HTMLResponse)
+def dashboards_list(request: Request):
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
+    return page(request, "dashboards.html", user, client, nav="dashboards",
+                boards=store.list_dashboards(client["client_id"]), has_data=gold.has_data(client["client_id"]))
+
+
+@app.get("/dashboards/{dashboard_id}", response_class=HTMLResponse)
+def dashboard_page(request: Request, dashboard_id: int):
+    user, client, redirect = _client_or_redirect(request)
+    if redirect:
+        return redirect
+    cid = client["client_id"]
+    board = store.get_dashboard(cid, dashboard_id)
+    if not board:
+        return RedirectResponse("/dashboards", status_code=303)
+    tiles = dashboards.view(cid, board["tiles"]) if gold.has_data(cid) else []
+    return page(request, "dashboard.html", user, client, nav="dashboards", board=board, tiles=tiles,
+                kpis=[t for t in tiles if t["kind"] == "kpi"], others=[t for t in tiles if t["kind"] != "kpi"])
+
+
+def _board_or_none(request, dashboard_id):
+    user, client = client_context(request)
+    if not user or not client:
+        return None, None
+    return client, store.get_dashboard(client["client_id"], dashboard_id)
+
+
+@app.post("/dashboards/{dashboard_id}/rename")
+def dashboard_rename(request: Request, dashboard_id: int, title: str = Form(...)):
+    client, board = _board_or_none(request, dashboard_id)
+    if board:
+        store.save_dashboard(client["client_id"], dashboard_id, title=title)
+    return RedirectResponse(f"/dashboards/{dashboard_id}", status_code=303)
+
+
+@app.post("/dashboards/{dashboard_id}/delete")
+def dashboard_delete(request: Request, dashboard_id: int):
+    client, board = _board_or_none(request, dashboard_id)
+    if board:
+        store.delete_dashboard(client["client_id"], dashboard_id)
+    return RedirectResponse("/dashboards", status_code=303)
+
+
+@app.post("/dashboards/{dashboard_id}/tiles/{i}/{action}")
+def dashboard_tile(request: Request, dashboard_id: int, i: int, action: str):
+    client, board = _board_or_none(request, dashboard_id)
+    if board and 0 <= i < len(board["tiles"]):
+        tiles = board["tiles"]
+        if action == "remove":
+            tiles.pop(i)
+        elif action == "up" and i > 0:
+            tiles[i - 1], tiles[i] = tiles[i], tiles[i - 1]
+        elif action == "down" and i < len(tiles) - 1:
+            tiles[i + 1], tiles[i] = tiles[i], tiles[i + 1]
+        store.save_dashboard(client["client_id"], dashboard_id, tiles=tiles)
+    return RedirectResponse(f"/dashboards/{dashboard_id}", status_code=303)
+
+
+@app.post("/dashboards/pin")
+def dashboard_pin(request: Request, chat_id: int = Form(...), chart_index: int = Form(...),
+                  dashboard_id: str = Form(""), new_title: str = Form("")):
+    """Pins a chart from an answer to a dashboard (an existing one, or a new one)."""
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    cid = client["client_id"]
+    chat = store.get_chat(cid, user["email"], chat_id)
+    charts_ = (json.loads(chat["answer_json"]).get("charts") or []) if chat else []
+    if not (0 <= chart_index < len(charts_)) or not (charts_[chart_index].get("source") or {}).get("sql"):
+        request.session["flash"] = {"tone": "error", "text": "That chart can't be pinned (it has no saved query)."}
+        return RedirectResponse("/ask", status_code=303)
+    ch = charts_[chart_index]
+    spec = {"kind": "chart", "title": ch["title"] or "Chart", **ch["source"]}
+    try:
+        tile = dashboards.make_tile(cid, spec)
+    except ValueError as e:
+        request.session["flash"] = {"tone": "error", "text": f"Not pinned: {e}"}
+        return RedirectResponse("/ask", status_code=303)
+    board = store.get_dashboard(cid, int(dashboard_id)) if dashboard_id.isdigit() else None
+    if board:
+        if len(board["tiles"]) >= dashboards.MAX_TILES:
+            request.session["flash"] = {"tone": "error", "text": f"{board['title']} already has "
+                                        f"{dashboards.MAX_TILES} tiles. Remove one first, or pin to a new dashboard."}
+            return RedirectResponse("/ask", status_code=303)
+        store.save_dashboard(cid, board["id"], tiles=board["tiles"] + [tile])
+        target = board["id"]
+    else:
+        target = store.create_dashboard(cid, new_title or "My dashboard", [tile], user["email"])
+    return RedirectResponse(f"/dashboards/{target}", status_code=303)

@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Dashboards{% endblock %}
+{% block main %}
+<header style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-end;gap:16px">
+  <div style="display:flex;flex-direction:column;gap:8px">
+    <h1>Dashboards</h1>
+    <p class="lede">Saved views of your data. Every tile is worked out again each time you open it, so new uploads show straight away.</p>
+  </div>
+  {% if has_data %}<a class="btn" href="/ask">Ask for a dashboard</a>{% endif %}
+</header>
+{% if boards %}
+<div class="tablewrap"><table>
+  <thead><tr><th>Dashboard</th><th class="num">Tiles</th><th>Made by</th><th>Last changed</th></tr></thead>
+  <tbody>{% for b in boards %}<tr><td><a href="/dashboards/{{ b.id }}">{{ b.title }}</a></td><td class="num">{{ b.tiles | length }}</td>
+    <td>{{ b.created_by }}</td><td>{{ b.updated_at[:16].replace('T', ' ') }} UTC</td></tr>{% endfor %}</tbody>
+</table></div>
+{% else %}
+<div class="card" style="display:flex;flex-direction:column;gap:8px">
+  <h2>No dashboards yet</h2>
+  <p class="muted">Ask for one in plain English, for example "Build a dashboard of monthly revenue by service partner", or pin a chart from any answer.</p>
+  {% if has_data %}<div><a class="btn" href="/ask">Ask your data</a></div>{% else %}<div><a class="btn" href="/upload">Upload data first</a></div>{% endif %}
+</div>
+{% endif %}
+{% endblock %}

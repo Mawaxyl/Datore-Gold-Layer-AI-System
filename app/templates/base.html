@@ -19,6 +19,7 @@
       <a href="/upload" {% if nav == 'upload' %}aria-current="page"{% endif %}>Upload data</a>
       <a href="/health" {% if nav == 'health' %}aria-current="page"{% endif %}>Data health</a>
       <a href="/ask" {% if nav == 'ask' %}aria-current="page"{% endif %}>Ask your data</a>
+      <a href="/dashboards" {% if nav == 'dashboards' %}aria-current="page"{% endif %}>Dashboards</a>
     </div>
     {% endif %}
     {% if user and user.role == 'admin' %}

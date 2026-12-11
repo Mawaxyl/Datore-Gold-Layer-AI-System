@@ -71,12 +71,13 @@ Every row carries `client_id`, so going multi-client later means loading more cl
 ## The web app
 
 ```
-app/main.py       pages and routes: sign in, Datore admin, Overview, a page per table, Upload data, Data health, Ask your data
+app/main.py       pages and routes: sign in, Datore admin, Overview, a page per table, Upload data, Data health, Ask your data, Dashboards
 app/store.py      the platform's own small database: clients, users, chat history (SQLite)
 app/profile.py    the gold format: column names, types, value cleaning, privacy rules (see docs/GOLD_STANDARD.md)
 app/pipeline.py   uploads (bronze, kept as they arrived) and the build: one clean gold table per file, plus its health
 app/gold.py       read-only queries on a client's gold tables, with the SQL guard rails
 app/agent.py      "Ask your data": the AI's tools, Claude / Azure OpenAI providers, and demo mode
+app/dashboards.py saved dashboards: KPI, chart and table tiles, each its own query, rerun on every visit
 app/templates/    the screens (Datore Design System colours and type)
 tests/            end-to-end tests: sign-in, client isolation, upload, gold format, data health, Ask
 ```

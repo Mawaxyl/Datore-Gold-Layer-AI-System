@@ -23,6 +23,7 @@
   {% if ai_mode == 'demo' %}<span class="badge info">Demo mode: answers come from fixed rules over your real figures, not AI</span>{% endif %}
 </header>
 
+{% if flash %}<div class="alert {{ flash.tone }}" role="status">{{ flash.text }}</div>{% endif %}
 <form method="post" action="/ask" style="display:flex;flex-direction:column;gap:12px" id="askform">
   <input type="hidden" name="focus" id="focus" value="{{ focus }}">
   {% if datasets %}
@@ -81,7 +82,24 @@
   </div>
   <article class="card a">
     {% for para in c.answer.text.split('\n\n') %}<p>{{ para | answer }}</p>{% endfor %}
-    {% for ch in (c.answer.charts or ([c.answer.chart] if c.answer.chart else [])) %}{{ ch | chart }}{% endfor %}
+    {% if c.answer.dashboard %}
+    <div class="alert success" role="status"><strong>Dashboard saved: {{ c.answer.dashboard.title }}</strong>
+      <span>{{ c.answer.dashboard.tiles }} tiles, refreshed each time you open it. <a href="/dashboards/{{ c.answer.dashboard.id }}">Open the dashboard</a></span></div>
+    {% endif %}
+    {% for ch in (c.answer.charts or ([c.answer.chart] if c.answer.chart else [])) %}
+      {{ ch | chart }}
+      {% if ch.source and ch.source.sql %}
+      <form method="post" action="/dashboards/pin" class="pin" style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:16px">
+        <input type="hidden" name="chat_id" value="{{ c.id }}"><input type="hidden" name="chart_index" value="{{ loop.index0 }}">
+        <label class="muted" for="pin-{{ c.id }}-{{ loop.index0 }}">Pin this chart to</label>
+        <select id="pin-{{ c.id }}-{{ loop.index0 }}" name="dashboard_id" style="min-height:40px;border-radius:8px;border:1px solid #71809A;padding:4px 8px;font:500 16px var(--font)">
+          {% for b in boards %}<option value="{{ b.id }}">{{ b.title }} ({{ b.tiles | length }}/8)</option>{% endfor %}
+          <option value="">A new dashboard</option>
+        </select>
+        <button type="submit" style="min-height:40px;padding:4px 14px;border-radius:8px;border:1.5px solid #265BAA;background:#fff;color:#265BAA;font:600 16px var(--font);cursor:pointer">Pin</button>
+      </form>
+      {% endif %}
+    {% endfor %}
     {% if c.answer.table and c.answer.table.rows %}
     <div class="tablewrap"><table>
       <thead><tr>{% for col in c.answer.table.columns %}<th>{{ col.replace('_', ' ') }}</th>{% endfor %}</tr></thead>

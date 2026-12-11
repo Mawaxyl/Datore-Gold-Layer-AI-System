@@ -29,6 +29,15 @@ create table if not exists users (
     client_id    text references clients(client_id),
     created_at   text not null
 );
+create table if not exists dashboards (
+    id          integer primary key autoincrement,
+    client_id   text not null,
+    title       text not null,
+    tiles_json  text not null,
+    created_by  text not null,
+    created_at  text not null,
+    updated_at  text not null
+);
 create table if not exists chats (
     id          integer primary key autoincrement,
     client_id   text not null,
@@ -192,3 +201,53 @@ def recent_chats(client_id, email, limit=5):
         return [dict(r) for r in con.execute(
             "select * from chats where client_id = ? and email = ? order by id desc limit ?",
             (client_id, email, limit))]
+
+
+# ---------- dashboards (tiles are specs; the numbers are worked out each time one is opened) ----------
+
+def create_dashboard(client_id, title, tiles, email):
+    import json
+    with connect() as con:
+        cur = con.execute("insert into dashboards (client_id, title, tiles_json, created_by, created_at, updated_at) "
+                          "values (?, ?, ?, ?, ?, ?)",
+                          (client_id, title.strip()[:80] or "Dashboard", json.dumps(tiles), email, now(), now()))
+        return cur.lastrowid
+
+
+def list_dashboards(client_id):
+    import json
+    with connect() as con:
+        rows = con.execute("select * from dashboards where client_id = ? order by updated_at desc, id desc",
+                           (client_id,)).fetchall()
+    return [dict(r) | {"tiles": json.loads(r["tiles_json"])} for r in rows]
+
+
+def get_dashboard(client_id, dashboard_id):
+    """Only ever returns a dashboard that belongs to this client."""
+    import json
+    with connect() as con:
+        r = con.execute("select * from dashboards where client_id = ? and id = ?", (client_id, dashboard_id)).fetchone()
+    return dict(r) | {"tiles": json.loads(r["tiles_json"])} if r else None
+
+
+def save_dashboard(client_id, dashboard_id, title=None, tiles=None):
+    import json
+    with connect() as con:
+        if title is not None:
+            con.execute("update dashboards set title = ?, updated_at = ? where client_id = ? and id = ?",
+                        (title.strip()[:80] or "Dashboard", now(), client_id, dashboard_id))
+        if tiles is not None:
+            con.execute("update dashboards set tiles_json = ?, updated_at = ? where client_id = ? and id = ?",
+                        (json.dumps(tiles), now(), client_id, dashboard_id))
+
+
+def delete_dashboard(client_id, dashboard_id):
+    with connect() as con:
+        con.execute("delete from dashboards where client_id = ? and id = ?", (client_id, dashboard_id))
+
+
+def get_chat(client_id, email, chat_id):
+    with connect() as con:
+        r = con.execute("select * from chats where client_id = ? and email = ? and id = ?",
+                        (client_id, email, chat_id)).fetchone()
+    return dict(r) if r else None
