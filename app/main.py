@@ -156,6 +156,26 @@ def admin_add_user(request: Request, client_id: str = Form(...), email: str = Fo
     return RedirectResponse("/admin", status_code=303)
 
 
+@app.post("/admin/clients/{client_id}/delete")
+def admin_delete_client(request: Request, client_id: str):
+    """Deletes a client for good: its users, questions, dashboards, uploaded files and gold tables."""
+    import shutil
+    if not require_admin(request):
+        return login_redirect()
+    client = store.get_client(client_id)
+    if not client:
+        return RedirectResponse("/admin", status_code=303)
+    users = store.delete_client(client_id)
+    folder = pipeline.client_dir(client_id)
+    if folder.exists():
+        shutil.rmtree(folder)
+    if request.session.get("viewing") == client_id:
+        request.session.pop("viewing", None)
+    request.session["flash"] = {"tone": "success", "text": f"Client \"{client['name']}\" deleted, with "
+                                f"{users} user{'s' if users != 1 else ''}, their questions, dashboards and data."}
+    return RedirectResponse("/admin", status_code=303)
+
+
 @app.post("/admin/view")
 def admin_view(request: Request, client_id: str = Form(...)):
     if not require_admin(request):

@@ -420,3 +420,23 @@ def test_the_ai_builds_a_dashboard_and_fixes_a_refused_tile(client, monkeypatch)
     assert [x["title"] for x in board["tiles"]] == ["Active staff", "Staff by team and status"]
     page = c.get(f"/dashboards/{board['id']}").text
     assert ">45<" in page and "Staff by team and status" in page
+
+
+def test_admin_can_delete_a_client_and_everything_it_owns(client):
+    from app import pipeline, store
+    c, cid = _signed_in_with_users(client, "Gone Co", "ops@gone.example")
+    c.post("/ask", data={"question": "Build a dashboard"})
+    assert pipeline.client_dir(cid).exists() and store.list_dashboards(cid)
+    admin = TestClient(client.app)
+    login(admin, "admin@test.local", "admin-pass-123")
+    # a client user cannot delete
+    assert c.post(f"/admin/clients/{cid}/delete", follow_redirects=False).status_code == 303 and store.get_client(cid)
+    page = admin.post(f"/admin/clients/{cid}/delete").text
+    assert "Gone Co" in page and "deleted, with 1 user" in page
+    assert store.get_client(cid) is None and store.list_dashboards(cid) == []
+    assert not pipeline.client_dir(cid).exists()
+    assert login(TestClient(client.app), "ops@gone.example", "x").status_code == 200        # the login is gone
+    assert store.get_client("northgate-facilities")                                        # others untouched
+    # the same name can be set up again, fresh
+    admin.post("/admin/clients", data={"name": "Gone Co"})
+    assert store.get_client(cid) and not pipeline.read_files(cid)

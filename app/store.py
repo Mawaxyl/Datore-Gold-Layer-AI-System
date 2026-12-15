@@ -251,3 +251,15 @@ def get_chat(client_id, email, chat_id):
         r = con.execute("select * from chats where client_id = ? and email = ? and id = ?",
                         (client_id, email, chat_id)).fetchone()
     return dict(r) if r else None
+
+
+def delete_client(client_id):
+    """Removes a client and everything that belongs to it in this database: its users, their questions and
+    answers, and its dashboards. Admin accounts are never touched. Returns how many users were removed."""
+    with connect() as con:
+        n = con.execute("select count(*) from users where client_id = ? and role = 'client'", (client_id,)).fetchone()[0]
+        con.execute("delete from chats where client_id = ?", (client_id,))
+        con.execute("delete from dashboards where client_id = ?", (client_id,))
+        con.execute("delete from users where client_id = ? and role = 'client'", (client_id,))
+        con.execute("delete from clients where client_id = ?", (client_id,))
+    return n

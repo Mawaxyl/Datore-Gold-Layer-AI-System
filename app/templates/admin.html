@@ -40,7 +40,11 @@
         <form method="post" action="/admin/sample" style="display:inline"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn secondary" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">Load sample data</button></form>
         {% else %}<span class="badge success">Client</span>{% endif %}
       </td>
-      <td><form method="post" action="/admin/view"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">View as client</button></form></td>
+      <td style="white-space:nowrap"><div style="display:flex;gap:8px;justify-content:flex-end">
+        <form method="post" action="/admin/view"><input type="hidden" name="client_id" value="{{ c.client_id }}"><button class="btn" type="submit" style="min-height:36px;padding:4px 12px;font-size:16px">View as client</button></form>
+        <form method="post" action="/admin/clients/{{ c.client_id }}/delete" data-name="{{ c.name }}" onsubmit="return confirm('Delete ' + this.dataset.name + ' for good? This removes its users, questions, dashboards, uploaded files and gold tables. It cannot be undone.')">
+          <button type="submit" aria-label="Delete {{ c.name }}" style="min-height:36px;padding:4px 12px;border-radius:8px;border:1.5px solid var(--error);background:#fff;color:var(--error);font:600 16px var(--font);cursor:pointer">Delete</button></form>
+      </div></td>
     </tr>
     {% endfor %}
     </tbody>
