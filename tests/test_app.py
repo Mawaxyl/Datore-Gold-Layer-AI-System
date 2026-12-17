@@ -448,3 +448,13 @@ def test_admin_can_delete_a_client_and_everything_it_owns(client):
     # the same name can be set up again, fresh
     admin.post("/admin/clients", data={"name": "Gone Co"})
     assert store.get_client(cid) and not pipeline.read_files(cid)
+
+
+def test_table_page_shows_ranges_or_counts_never_a_bare_to(client):
+    c, cid = new_client_user(client, "Range Co", "ops@range.example")
+    rows = "Name,Joined,Hours,Team\n" + "\n".join(f"Person {i},0{1 + i % 9}/03/2026,{30 + i},{'AB'[i % 2]}" for i in range(1, 40))
+    c.post("/upload", files=[("files", ("people.csv", rows.encode(), "text/csv"))])
+    page = c.get("/datasets/people").text
+    assert "39 different values" in page                     # the name column: too many to list
+    assert "31 to 69" in page or "31.0 to 69.0" in page       # a number range
+    assert "<td style=\"font-size:16px\"> to </td>" not in page

@@ -18,7 +18,7 @@
       <tr><td><code>{{ c.name }}</code>{% if c.personal %} <span class="badge info" style="font-size:13px">Personal</span>{% endif %}</td><td>{{ c.source }}</td><td>{{ c.type }}</td>
       <td class="num">{{ (100 * c.filled_in_gold / d.rows) | pct if d.rows else '' }}</td>
       <td class="num">{{ '{:,}'.format(c.bad) if c.bad else '' }}</td>
-      <td style="font-size:16px">{% if c.top %}{% for v, n in c.top[:5] %}{{ v }} ({{ '{:,}'.format(n) }}){% if not loop.last %}, {% endif %}{% endfor %}{% elif c.min is not none %}{{ c.min }} to {{ c.max }}{% endif %}</td></tr>
+      <td style="font-size:16px">{% if c.top %}{% for v, n in c.top[:5] %}{{ v }} ({{ '{:,}'.format(n) }}){% if not loop.last %}, {% endif %}{% endfor %}{% elif c.min is defined and c.min is not none %}{{ c.min }} to {{ c.max }}{% elif c.distinct is defined %}{{ '{:,}'.format(c.distinct) }} different value{{ 's' if c.distinct != 1 }}{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
   {% if d.withheld %}<p class="muted">Hidden by your choice (still in your original file): {{ d.withheld | join(', ') }}.</p>{% endif %}
