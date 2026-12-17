@@ -7,7 +7,8 @@ The standard is about FORMAT, not business meaning. Every gold table, whatever i
   - values trimmed; blanks and placeholders ("", "n/a", "null", "-") as empty
   - UK dates read day first (03/11/2026 is 3 November); £ signs, commas and (brackets) handled
   - exact duplicate rows removed
-  - columns that identify a person (names, emails, phones, addresses, dates of birth...) kept out
+  - columns that identify a person (names, emails, phones, addresses, dates of birth...) marked personal;
+    they stay unless the client switches them off (pipeline: hidden_columns)
 A value that does not fit its column's type is left empty and counted in data health, never guessed.
 """
 
@@ -43,7 +44,7 @@ def snake(header: str) -> str:
 
 
 def is_personal(header: str, values=()) -> bool:
-    """Columns that identify or describe a person. Kept in the stored file, never put in gold."""
+    """Columns that identify or describe a person: marked Personal in gold, and the client can switch them off."""
     if PERSONAL.search(words(header)):
         return True
     v = [x for x in values if x][:50]

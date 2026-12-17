@@ -61,10 +61,11 @@ def test_a_user_list_becomes_a_clean_gold_table(client):
     from app import gold, pipeline
     d = pipeline.get_dataset(cid, "db_userlist_2026_12_08")
     cols = {c["name"]: c for c in d["columns"]}
-    assert list(cols) == ["employee_id", "status", "created_date", "last_login"]
+    assert list(cols) == ["employee_id", "full_name", "email", "status", "created_date", "last_login"]
+    assert cols["full_name"]["personal"] and cols["email"]["personal"] and not cols["status"]["personal"]
     assert cols["employee_id"]["type"] == "text" and cols["created_date"]["type"] == "date"
     assert cols["last_login"]["type"] == "timestamp" and cols["created_date"]["bad"] == 1
-    assert set(d["withheld"]) == {"Full_Name", "Email"}                # personal columns kept out of gold
+    assert d["withheld"] == []                                         # personal columns stay unless the client hides them
     assert d["rows"] == 4                                              # the duplicate row is removed
     _, rows = gold.query(cid, 'select created_date, last_login from gold."db_userlist_2026_12_08" where employee_id = \'U001\'')
     assert rows[0] == [date(2025, 3, 1), datetime(2026, 12, 3, 9, 15)]  # UK dates read day first
@@ -76,7 +77,14 @@ def test_a_user_list_becomes_a_clean_gold_table(client):
     assert "db_userlist_2026-12-08.csv" in overview and "Rows in gold" in overview and ">4<" in overview
     assert "Duplicate rows removed" in c.get("/health").text
     ds = c.get("/datasets/db_userlist_2026_12_08").text
-    assert "created_date" in ds and "Created Date" in ds and "Kept out of gold for privacy" in ds and "Ann Lee" not in ds
+    assert "created_date" in ds and "Choose what's used in analysis" in ds and "Personal" in ds and "Ann Lee" in ds
+    # the client hides the email column: it leaves gold, the original file keeps it, and it can come back
+    c.post("/datasets/db_userlist_2026_12_08/columns", data={"keep": ["Employee ID", "Full_Name", "Status", "Created Date", "Last Login"]})
+    d = pipeline.get_dataset(cid, "db_userlist_2026_12_08")
+    assert d["withheld"] == ["Email"] and "email" not in [c["name"] for c in d["columns"]]
+    assert "ann@x.example" in (pipeline.landing_dir(cid) / f"{d['id']}.csv").read_text()
+    c.post("/datasets/db_userlist_2026_12_08/columns", data={"keep": ["Employee ID", "Full_Name", "Email", "Status", "Created Date", "Last Login"]})
+    assert "email" in [c["name"] for c in pipeline.get_dataset(cid, "db_userlist_2026_12_08")["columns"]]
 
 
 def test_ai_answers_from_the_uploaded_data(client):
@@ -89,7 +97,7 @@ def test_ai_answers_from_the_uploaded_data(client):
     from app import agent, pipeline
     prompt = agent.system_prompt("Rapport", pipeline.datasets(cid))
     assert 'gold."db_userlist_2026_12_08"' in prompt and "status (text" in prompt and "Active (3)" in prompt
-    assert "Kept out of gold for privacy" in prompt and "Ann Lee" not in prompt
+    assert "full_name (text, personal" in prompt and "Ann Lee" not in prompt        # names queryable, not listed up front
 
 
 def test_ask_picker_lists_newest_first_and_can_focus(client):

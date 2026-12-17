@@ -16,7 +16,7 @@ Gold is defined by **format**, not by what the data is about. Any CSV a client s
    - IDs and codes always stay text, so `007` keeps its zeros.
 3. **Values cleaned**: spaces trimmed; blanks and placeholders (`n/a`, `null`, `-`) become empty; one spelling per value, so `active`, `ACTIVE` and `Active` become the most common form.
 4. **Exact duplicate rows removed.**
-5. **Privacy**: columns that identify a person (names, emails, phone numbers, addresses, postcodes, dates of birth, NI and bank numbers, and special category data) stay in the bronze file but never reach gold. The AI only ever sees gold.
+5. **Personal columns are marked, and the client decides**: columns that identify a person (names, emails, phone numbers, addresses, postcodes, dates of birth, NI and bank numbers, and special category data) are marked Personal. They stay in gold by default, so they can be used in analysis. On each table's page the client can switch any column off; it then leaves gold (and so the AI, charts and dashboards) but stays in the original file, and can be switched back on at any time.
 
 A value that does not fit its column's type is left empty and counted, never guessed.
 

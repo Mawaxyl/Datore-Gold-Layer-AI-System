@@ -242,6 +242,23 @@ def dataset_page(request: Request, table: str):
                 preview_rows=[[gold.fmt(v) for v in r] for r in rows])
 
 
+@app.post("/datasets/{table}/columns")
+async def dataset_columns(request: Request, table: str):
+    """Saves which columns this client wants in gold, then rebuilds just that table."""
+    user, client = client_context(request)
+    if not user or not client:
+        return login_redirect()
+    cid = client["client_id"]
+    d = pipeline.get_dataset(cid, table)
+    if not d:
+        return RedirectResponse("/", status_code=303)
+    keep = set((await request.form()).getlist("keep"))
+    sources = [ch["source"] for ch in d.get("column_choices") or []]
+    pipeline.set_hidden_columns(cid, d["id"], [s for s in sources if s not in keep])
+    pipeline.build(cid)
+    return RedirectResponse(f"/datasets/{table}", status_code=303)
+
+
 @app.get("/health", response_class=HTMLResponse)
 def health_page(request: Request):
     user, client, redirect = _client_or_redirect(request)

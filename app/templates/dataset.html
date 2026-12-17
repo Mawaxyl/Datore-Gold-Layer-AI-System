@@ -15,14 +15,30 @@
   <div class="tablewrap"><table>
     <thead><tr><th>Gold column</th><th>In your file</th><th>Type</th><th class="num">Filled</th><th class="num">Did not fit type</th><th>Range or common values</th></tr></thead>
     <tbody>{% for c in d.columns %}
-      <tr><td><code>{{ c.name }}</code></td><td>{{ c.source }}</td><td>{{ c.type }}</td>
+      <tr><td><code>{{ c.name }}</code>{% if c.personal %} <span class="badge info" style="font-size:13px">Personal</span>{% endif %}</td><td>{{ c.source }}</td><td>{{ c.type }}</td>
       <td class="num">{{ (100 * c.filled_in_gold / d.rows) | pct if d.rows else '' }}</td>
       <td class="num">{{ '{:,}'.format(c.bad) if c.bad else '' }}</td>
       <td style="font-size:16px">{% if c.top %}{% for v, n in c.top[:5] %}{{ v }} ({{ '{:,}'.format(n) }}){% if not loop.last %}, {% endif %}{% endfor %}{% elif c.min is not none %}{{ c.min }} to {{ c.max }}{% endif %}</td></tr>
     {% endfor %}</tbody>
   </table></div>
-  {% if d.withheld %}<p class="muted">Kept out of gold for privacy (still in your original file): {{ d.withheld | join(', ') }}.</p>{% endif %}
+  {% if d.withheld %}<p class="muted">Hidden by your choice (still in your original file): {{ d.withheld | join(', ') }}.</p>{% endif %}
 </section>
+
+{% if d.column_choices %}
+<section style="display:flex;flex-direction:column;gap:12px">
+  <h2>Choose what's used in analysis</h2>
+  <p class="muted">Every column is used by default. Columns marked Personal identify people. Switch off any column you don't want in your gold table, charts, dashboards or AI answers. Your original file is never changed, so you can switch it back on at any time.</p>
+  <form method="post" action="/datasets/{{ d.table }}/columns" class="card" style="display:flex;flex-direction:column;gap:6px">
+    {% for ch in d.column_choices %}
+    <label style="display:flex;align-items:center;gap:10px;min-height:36px;cursor:pointer">
+      <input type="checkbox" name="keep" value="{{ ch.source }}" {% if not ch.hidden %}checked{% endif %} style="width:20px;height:20px">
+      <span>{{ ch.source }}</span>{% if ch.personal %} <span class="badge info" style="font-size:13px">Personal</span>{% endif %}
+    </label>
+    {% endfor %}
+    <div style="margin-top:8px"><button class="btn" type="submit">Save and rebuild this table</button></div>
+  </form>
+</section>
+{% endif %}
 
 <section style="display:flex;flex-direction:column;gap:12px">
   <h2>First {{ preview_rows | length }} rows</h2>

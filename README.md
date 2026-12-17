@@ -106,7 +106,7 @@ Run the tests with `python -m pytest -q`.
 | `ANTHROPIC_API_KEY` | Claude |
 | `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, `AZURE_OPENAI_DEPLOYMENT` | A model you deploy in Azure |
 
-The AI is shown every gold table with its columns, types, ranges and common values, and can only run single read-only SELECT queries on them. Columns that identify a person never reach gold, so the AI never sees them.
+The AI is shown every gold table with its columns, types, ranges and common values, and can only run single read-only SELECT queries on them. Columns that identify a person are marked Personal; they stay in gold unless the client switches them off on the table's page, and the AI is told to prefer counts and summaries over listing individuals.
 
 ### Put it online
 

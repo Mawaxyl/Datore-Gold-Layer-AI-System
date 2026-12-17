@@ -80,9 +80,10 @@ def describe_dataset(d) -> str:
         elif c.get("min") is not None:
             extra = f" from {c['min']} to {c['max']}"
         filled = f", {100 * c['filled_in_gold'] / d['rows']:.0f}% filled" if d["rows"] else ""
-        lines.append(f'  - {c["name"]} ({c["type"]}{filled}; originally "{c["source"]}"){extra}')
+        tag = ", personal" if c.get("personal") else ""
+        lines.append(f'  - {c["name"]} ({c["type"]}{tag}{filled}; originally "{c["source"]}"){extra}')
     if d.get("withheld"):
-        lines.append("  Kept out of gold for privacy (cannot be queried): " + ", ".join(f'"{h}"' for h in d["withheld"]))
+        lines.append("  Hidden by the client (not in gold, cannot be queried): " + ", ".join(f'"{h}"' for h in d["withheld"]))
     return "\n".join(lines)
 
 
@@ -112,8 +113,11 @@ How to work:
 - Every figure you give must come from a query you ran. Never estimate or invent numbers.
 - A month named without a year means the most recent such month in the data. Never assume a year.
 - If a query returns no rows, check your filters against the values above and try again before saying there is none.
-- If the data cannot answer the question, say so plainly and say what data would answer it. Never try to read
-  columns kept out for privacy; if a question needs one, say it is kept out for privacy.
+- If the data cannot answer the question, say so plainly and say what data would answer it. Columns the client
+  hid are not in gold; if a question needs one, say the client has hidden it.
+- Columns marked "personal" identify people (names, emails, phone numbers...). Use them when the question needs
+  them, such as matching or counting people, but prefer counts and summaries to lists of individuals, and only
+  show a person's details when the question asks for them.
 - British English, pounds as £12,345, percentages to one decimal place, months as "November 2026".
 - For a single question, answer in 2 to 4 short sentences: the direct answer first, then the main reason.
 - For a summary or analysis request, first look at the tables (row counts, main categories, date ranges), then

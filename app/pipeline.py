@@ -25,7 +25,7 @@ import duckdb
 
 from . import config, profile
 
-BUILD_VERSION = "gold-format-3"          # bump when the gold format changes: older builds are rebuilt on view
+BUILD_VERSION = "gold-format-4"          # bump when the gold format changes: older builds are rebuilt on view
 RESERVED = {"data_health"}
 _locks: dict[str, threading.Lock] = {}
 
@@ -108,6 +108,16 @@ def save_upload(client_id: str, filename: str, content: bytes) -> dict:
             "message": ("Replaced the earlier copy. " if replaced else "") + f"{len(rows):,} rows received."}
 
 
+def set_hidden_columns(client_id, file_id, hidden):
+    """The client's choice of columns to leave out of gold for one file. The file is rebuilt at the next build."""
+    files = read_files(client_id)
+    for f in files:
+        if f["id"] == file_id:
+            f["hidden_columns"] = sorted(set(hidden))
+            f.pop("built_at", None)
+    _write_files(client_id, files)
+
+
 def remove_file(client_id, file_id):
     files = [f for f in read_files(client_id) if f["id"] != file_id]
     (landing_dir(client_id) / f"{file_id}.csv").unlink(missing_ok=True)
@@ -133,11 +143,16 @@ def _build_one(con, client_id, f, table, workdir):
     rows = [(r + [""] * width)[:width] for r in rows]
     cleaned_cols = [[profile.clean(r[i]) for r in rows] for i in range(width)]
 
-    columns, withheld, names = [], [], set()
+    # Personal columns stay in gold and are marked, so the client can see them and decide: any column the
+    # client switches off (hidden_columns) is left out of gold. The original file is never changed.
+    hidden = set(f.get("hidden_columns") or [])
+    columns, withheld, names, choices = [], [], set(), []
     for i, h in enumerate(headers):
         if not h and not any(cleaned_cols[i]):
             continue                                            # an unnamed, empty column: nothing to keep
-        if profile.is_personal(h, cleaned_cols[i][:50]):
+        personal = profile.is_personal(h, cleaned_cols[i][:50])
+        choices.append({"source": h, "personal": personal, "hidden": h in hidden})
+        if h in hidden:
             withheld.append(h)
             continue
         name = profile.snake(h or f"column_{i + 1}")
@@ -172,7 +187,7 @@ def _build_one(con, client_id, f, table, workdir):
                         values[j] = best[v.lower()]
                         standardised += 1
         columns.append({"name": name, "source": h, "type": kind, "values": values, "bad": bad, "filled": filled,
-                        "standardised": standardised})
+                        "standardised": standardised, "personal": personal})
 
     # exact duplicate rows (after cleaning) are removed
     seen, keep_rows, dups = set(), [], 0
@@ -205,7 +220,8 @@ def _build_one(con, client_id, f, table, workdir):
         c["distinct"] = distinct
         if c["type"] in ("integer", "decimal", "money", "percent", "date", "timestamp", "time"):
             c["min"], c["max"] = lo, hi
-        if c["type"] in ("text", "boolean") and 0 < distinct <= 15 and not profile.ID_LIKE.search(profile.words(c["source"])):
+        if c["type"] in ("text", "boolean") and 0 < distinct <= 15 and not c["personal"] \
+                and not profile.ID_LIKE.search(profile.words(c["source"])):
             c["top"] = con.execute(f'select {q}, count(*) from gold."{table}" where {q} is not null '
                                    f'group by 1 order by 2 desc limit 15').fetchall()
         c["filled_in_gold"] = con.execute(f'select count({q}) from gold."{table}"').fetchone()[0]
@@ -232,7 +248,8 @@ def _build_one(con, client_id, f, table, workdir):
     health = [{"check": name, "issues": int(i), "total": int(t),
                "health_pct": round(100 * (1 - i / t), 1) if t else 100.0} for name, i, t in checks if t]
     score = round(sum(h["health_pct"] for h in health) / len(health), 1) if health else 100.0
-    return {"table": table, "rows": n, "rows_in_file": read, "columns": columns, "withheld": withheld, "health": health,
+    return {"table": table, "rows": n, "rows_in_file": read, "columns": columns, "withheld": withheld,
+            "column_choices": choices, "health": health,
             "health_score": score, "built_at": _now()}
 
 
@@ -265,7 +282,8 @@ def build(client_id: str, full: bool = False) -> dict:
                 for f in sorted(files, key=lambda x: x["uploaded_at"]):
                     if f["id"] in keep:
                         continue
-                    for k in ("table", "rows", "columns", "withheld", "health", "health_score", "built_at", "error"):
+                    for k in ("table", "rows", "columns", "withheld", "column_choices", "health", "health_score",
+                              "built_at", "error"):
                         f.pop(k, None)
                     table = _table_name(f["filename"], taken)
                     try:
